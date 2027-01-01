@@ -60,6 +60,8 @@ pub mod cameras;
 mod eye_ids;
 #[cfg(feature = "cameras")]
 pub mod fly;
+#[cfg(all(feature = "overlays", feature = "metrics"))]
+pub mod frames_panel;
 #[cfg(feature = "cameras")]
 pub mod mesh_source;
 #[cfg(feature = "overlays")]
@@ -224,10 +226,21 @@ impl Plugin for DebugUtilsPlugin {
             // take it away again. Each is a cheap early return when idle.
             app.add_systems(PostUpdate, (modes::wireframe, zones::draw_cells).in_set(Draw));
             #[cfg(feature = "metrics")]
-            app.add_systems(
-                PostUpdate,
-                (panel::build, panel::update).chain().in_set(Draw).after(overlay::update_help).run_if(state::debug_on),
-            );
+            {
+                app.init_resource::<frames_panel::Cursor>();
+                app.add_systems(
+                    PostUpdate,
+                    (panel::build, panel::update, frames_panel::build, frames_panel::update)
+                        .chain()
+                        .in_set(Draw)
+                        .after(overlay::update_help)
+                        .run_if(state::debug_on),
+                );
+                // The arrow keys walk the ring whether or not the panel is
+                // open: stopping the recording and stepping back is the whole
+                // point, and it must not need two keys pressed in order.
+                app.add_systems(Update, frames_panel::walk);
+            }
         } else {
             info!("bevy_debug_utils: no gizmo plugin, the overlay is off");
         }

@@ -302,6 +302,21 @@ pub struct ViewSettings {
     /// go into one drawing, so this can be large; the numbers line says when it
     /// bites.
     pub max_zone_cells: usize,
+    /// Which language the panel and the written report speak: `"en"` or
+    /// `"ru"`. Field names, the JSON and the code stay English whatever this
+    /// says, so one script reads every report.
+    pub language: String,
+}
+
+impl ViewSettings {
+    /// The language as the instrument understands it. Anything unknown is
+    /// English, which is what a tool in a language nobody set should speak.
+    pub fn lang(&self) -> bevy_debug_utils_core::frames::Lang {
+        match self.language.as_str() {
+            "ru" | "RU" | "ru-RU" => bevy_debug_utils_core::frames::Lang::Ru,
+            _ => bevy_debug_utils_core::frames::Lang::En,
+        }
+    }
 }
 
 impl Default for ViewSettings {
@@ -314,6 +329,7 @@ impl Default for ViewSettings {
             max_boxes: 4096,
             show_culled: true,
             max_zone_cells: 40_000,
+            language: "en".into(),
         }
     }
 }
