@@ -46,6 +46,9 @@ use bevy_debug_utils_core::frames::{self, Event, Frame, Frames, Lang, Outside, R
 #[derive(Resource)]
 pub struct DebugFrames {
     ring: Frames,
+    /// When the instrument started, so a game can stamp presentation times on
+    /// the same clock the frames are on.
+    started: Instant,
     /// Stages and events the game gave us for the frame being built.
     marks: Vec<(String, f32)>,
     events: Vec<Event>,
@@ -65,6 +68,7 @@ impl Default for DebugFrames {
     fn default() -> Self {
         Self {
             ring: Frames::default(),
+            started: Instant::now(),
             marks: Vec::new(),
             events: Vec::new(),
             recording: true,
@@ -103,6 +107,22 @@ impl DebugFrames {
     /// The frames it holds.
     pub fn frames(&self) -> &Frames {
         &self.ring
+    }
+
+    /// Says when a frame really reached the screen, seconds on the same clock
+    /// the instrument uses. A game that can ask the system -- on macOS by the
+    /// drawable's presentation time -- should: with it, pacing is measured
+    /// rather than inferred from how long frames took. The asking itself needs
+    /// platform calls this crate does not make, so it stays on the game's
+    /// side of the door.
+    pub fn presented(&mut self, index: u64, at_secs: f64) {
+        self.ring.presented(index, at_secs);
+    }
+
+    /// Seconds since the instrument started, for a game that wants to stamp a
+    /// presentation time on the same clock.
+    pub fn now_secs(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
     }
 
     /// Start the run over: loading is not playing, and a spike store filled
@@ -662,6 +682,9 @@ fn main_end_inner(
         marks: std::mem::take(&mut frames.marks),
         events: std::mem::take(&mut frames.events),
         outside_load: None,
+        // Only the system knows when a frame reached the screen; a game that
+        // can ask for it tells us with `DebugFrames::presented`.
+        presented: None,
     };
     mark.pending.push_back(frame);
     // A frame that never gets its parts must not pile up: the flush in

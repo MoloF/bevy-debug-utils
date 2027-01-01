@@ -99,6 +99,23 @@ impl Stages {
         ]
     }
 
+    /// The same names in the language a person reads. The English ones stay
+    /// in the JSON and in the code whatever this says, so one script reads
+    /// every report.
+    pub fn say(name: &str, lang: Lang) -> &str {
+        match (name, lang) {
+            (_, Lang::En) => name,
+            ("main", Lang::Ru) => "логика",
+            ("wait for render", Lang::Ru) => "ждём рисование",
+            ("extract", Lang::Ru) => "передача",
+            ("prepare", Lang::Ru) => "подготовка",
+            ("render", Lang::Ru) => "рисование",
+            ("present", Lang::Ru) => "ждём экран",
+            ("gpu", Lang::Ru) => "видеокарта",
+            (other, Lang::Ru) => other,
+        }
+    }
+
     /// Everything the main thread spent on this frame, waiting included.
     pub fn main_side(&self) -> f32 {
         self.main + self.wait_render + self.extract
@@ -184,6 +201,11 @@ pub struct Frame {
     /// How much of the machine other programs took while this frame was made,
     /// percent of one core, when the host knows. Never a cause, only a fact.
     pub outside_load: Option<f32>,
+    /// When this frame actually reached the screen, seconds on the same clock
+    /// as `at`, for a platform that will say. Nothing inside an engine knows
+    /// this: the number has to come from the system, and without it pacing is
+    /// judged from how long frames took, which is a proxy and says so.
+    pub presented: Option<f64>,
 }
 
 /// A frame longer than a display step occupies the next one too, so the count
@@ -297,6 +319,17 @@ impl Frames {
     /// verdict says which of the two it used.
     pub fn set_display_ms(&mut self, ms: Option<f32>) {
         self.display_ms = ms.filter(|ms| *ms > 0.0);
+    }
+
+    /// Says when a frame really reached the screen, seconds on the same clock
+    /// as [`Frame::at`]. A game that can ask the system for this should; with
+    /// it, pacing is measured instead of inferred.
+    ///
+    /// Arrives late by its nature, so it patches a frame already in the ring.
+    pub fn presented(&mut self, index: u64, at_secs: f64) {
+        if let Some(frame) = self.ring.iter_mut().rev().find(|frame| frame.index == index) {
+            frame.presented = Some(at_secs);
+        }
     }
 
     /// Remembers one frame. The ring forgets the oldest; the run's record of
@@ -546,7 +579,9 @@ impl Spike {
     pub fn headline(&self, lang: Lang) -> String {
         let who = match (&self.culprit, lang) {
             (Some((stage, grew)), Lang::En) => format!("{stage} grew most, by {grew:.1} ms"),
-            (Some((stage, grew)), Lang::Ru) => format!("дольше всех вырос «{stage}», на {grew:.1} мс"),
+            (Some((stage, grew)), Lang::Ru) => {
+                format!("дольше всех вырос «{}», на {grew:.1} мс", Stages::say(stage, lang))
+            }
             (None, Lang::En) => {
                 format!("no stage grew; {} ({:.1} ms unaccounted)", self.blame.say(lang), self.unmeasured_ms)
             }
@@ -604,6 +639,10 @@ pub struct Pacing {
     /// True when the platform told us the step; false when it was guessed from
     /// the frames, and then the verdict is weaker and says so.
     pub display_known: bool,
+    /// True when the steps were counted from real moments of presentation
+    /// rather than from how long frames took. The second is a proxy: a frame
+    /// can be short and still reach the screen late.
+    pub from_presented: bool,
     /// Above this share the picture counts as uneven.
     pub limit_percent: f32,
 }
@@ -624,18 +663,24 @@ impl Pacing {
                 Lang::Ru => "показ не судим: шаг экрана системой не назван, а без него число шагов не посчитать".into(),
             };
         }
+        let by = match (self.from_presented, lang) {
+            (true, Lang::En) => ", counted from when frames reached the screen",
+            (true, Lang::Ru) => ", считано по тому, когда кадры попадали на экран",
+            (false, Lang::En) => ", counted from how long frames took, which is a proxy",
+            (false, Lang::Ru) => ", считано по длине кадров, а это только признак",
+        };
         match lang {
             Lang::En => {
                 let how = "from the system";
                 format!(
-                    "stutter: {:.1} % of frames ({}) took a different number of display steps than the one before, {} of them with the same work; step {:.2} ms, {how}",
+                    "stutter: {:.1} % of frames ({}) took a different number of display steps than the one before, {} of them with the same work; step {:.2} ms, {how}{by}",
                     self.share_percent, self.count, self.same_work, self.display_ms
                 )
             }
             Lang::Ru => {
                 let how = "шаг экрана от системы";
                 format!(
-                    "статтер: {:.1} % кадров ({}) встали на другое число шагов экрана, чем предыдущий, из них {} при той же работе; шаг {:.2} мс, {how}",
+                    "статтер: {:.1} % кадров ({}) встали на другое число шагов экрана, чем предыдущий, из них {} при той же работе; шаг {:.2} мс, {how}{by}",
                     self.share_percent, self.count, self.same_work, self.display_ms
                 )
             }
@@ -843,7 +888,8 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
     // picture that changes its step is torn even when the work behind it
     // changed too. *Why* it changed is reported beside it.
     let mut same_work = 0usize;
-    for pair in frames.ring.iter().collect::<Vec<_>>().windows(2) {
+    let ring: Vec<&Frame> = frames.ring.iter().collect();
+    for pair in ring.windows(2) {
         let (was, now) = (pair[0], pair[1]);
         if display_ms > 0.0
             && now.steps(display_ms) != was.steps(display_ms)
@@ -852,8 +898,24 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
             same_work += 1;
         }
     }
-    let share =
-        if frames.step_pairs == 0 { 0.0 } else { frames.step_changes as f32 * 100.0 / frames.step_pairs as f32 };
+    // Real moments of presentation beat frame lengths whenever a game can get
+    // them: a frame can be short and still reach the screen a step late, and
+    // only the screen knows which.
+    let shown: Vec<&Frame> = ring.iter().copied().filter(|frame| frame.presented.is_some()).collect();
+    let from_presented = display_ms > 0.0 && shown.len() > 2 && shown.len() * 5 >= ring.len() * 4;
+    let (changes, pairs) = if from_presented {
+        let steps: Vec<u32> = shown
+            .windows(2)
+            .map(|pair| {
+                let gap = (pair[1].presented.unwrap_or(0.0) - pair[0].presented.unwrap_or(0.0)) * 1000.0;
+                ((gap as f32 / display_ms) - STEP_SLACK).ceil().max(1.0) as u32
+            })
+            .collect();
+        (steps.windows(2).filter(|two| two[0] != two[1]).count(), steps.len().saturating_sub(1))
+    } else {
+        (frames.step_changes, frames.step_pairs)
+    };
+    let share = if pairs == 0 { 0.0 } else { changes as f32 * 100.0 / pairs as f32 };
     let (low_1, low_01) = frames.lows();
     Verdict {
         spikes,
@@ -861,10 +923,11 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
         spikes_dropped: frames.dropped,
         pacing: Pacing {
             share_percent: share,
-            count: frames.step_changes,
+            count: changes,
             same_work,
             display_ms,
             display_known,
+            from_presented,
             limit_percent: rules.uneven_percent,
         },
         usual_ms: usual,
@@ -967,6 +1030,7 @@ pub fn to_json(frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
         ("stutter_percent", Json::Number(f64::from(verdict.pacing.share_percent))),
         ("stutter_frames", Json::Number(verdict.pacing.count as f64)),
         ("stutter_frames_same_work", Json::Number(verdict.pacing.same_work as f64)),
+        ("stutter_from_presented", Json::Bool(verdict.pacing.from_presented)),
         ("spikes_seen", Json::Number(verdict.spikes_seen as f64)),
         ("spikes_dropped", Json::Number(verdict.spikes_dropped as f64)),
         ("spikes", Json::Array(spikes)),
@@ -1473,6 +1537,47 @@ mod tests {
             });
         }
         assert!(judge(&torn, &Rules::default()).pacing.uneven());
+    }
+
+    /// A frame can be short and still reach the screen late. Given real
+    /// moments of presentation, the instrument must judge by them and say so;
+    /// without them it falls back on frame lengths and says that instead.
+    #[test]
+    fn real_moments_of_presentation_beat_frame_lengths() {
+        let mut frames = Frames::default();
+        frames.set_display_ms(Some(STEP_120));
+        let mut at = 0.0;
+        for index in 0..200u64 {
+            at += f64::from(STEP_120) / 1000.0;
+            frames.push(Frame {
+                index,
+                at,
+                total: STEP_120,
+                stages: Stages { main: 4.0, ..Default::default() },
+                ..Default::default()
+            });
+        }
+        // По длине кадров ряд идеально ровный
+        let by_length = judge(&frames, &Rules::default());
+        assert!(!by_length.pacing.uneven(), "lengths say it is even: {}", by_length.pacing.share_percent);
+        assert!(!by_length.pacing.from_presented);
+        assert!(by_length.pacing.headline(Lang::En).contains("proxy"), "{}", by_length.pacing.headline(Lang::En));
+
+        // А на экран кадры попадали то через шаг, то через два
+        let mut shown = 0.0;
+        let ring: Vec<u64> = frames.frames().iter().map(|frame| frame.index).collect();
+        for (k, index) in ring.iter().enumerate() {
+            shown += f64::from(if k.is_multiple_of(2) { STEP_120 } else { STEP_120 * 2.0 }) / 1000.0;
+            frames.presented(*index, shown);
+        }
+        let by_screen = judge(&frames, &Rules::default());
+        assert!(by_screen.pacing.from_presented, "the instrument ignored the screen's own times");
+        assert!(by_screen.pacing.uneven(), "the screen says it is torn, share {}", by_screen.pacing.share_percent);
+        assert!(
+            by_screen.pacing.headline(Lang::Ru).contains("попадали на экран"),
+            "{}",
+            by_screen.pacing.headline(Lang::Ru)
+        );
     }
 
     /// Loading fills the spike store; the stutter people chase comes later.
