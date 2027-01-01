@@ -465,7 +465,13 @@ impl Frames {
     /// Frames from before `skip_secs` are left out: a loading screen is not
     /// how the game plays.
     pub fn lows_after(&self, skip_secs: f64) -> (Option<f32>, Option<f32>) {
-        let from = self.settled_from(skip_secs);
+        let mut from = self.settled_from(skip_secs);
+        // A run shorter than the settling time would have nothing left to
+        // judge, and "unknown" about a run that did happen is worse than a
+        // number with loading in it. The report says what was skipped.
+        if self.all_totals.len() - from.min(self.all_totals.len()) < 100 {
+            from = 0;
+        }
         let mut totals = self.all_totals[from.min(self.all_totals.len())..].to_vec();
         totals.sort_by(f32::total_cmp);
         let pick = |share: f32, least: usize| {
@@ -934,31 +940,41 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
     // Pacing counts every pair of frames, whatever the game was doing: a
     // picture that changes its step is torn even when the work behind it
     // changed too. *Why* it changed is reported beside it.
-    let mut same_work = 0usize;
+    //
+    // Steps come from real moments of presentation whenever a game can get
+    // them -- a frame can be short and still reach the screen a step late, and
+    // only the screen knows which. Both the count of changes and "was the work
+    // the same" are then read off the *same* sequence: counting changes one
+    // way and work another gave 3 where it should have given 69.
     let ring: Vec<&Frame> = frames.ring.iter().collect();
-    for pair in ring.windows(2) {
-        let (was, now) = (pair[0], pair[1]);
-        if display_ms > 0.0
-            && now.steps(display_ms) != was.steps(display_ms)
-            && (now.stages.accounted() - was.stages.accounted()).abs() < display_ms * rules.same_work
-        {
+    let shown: Vec<&Frame> = ring.iter().copied().filter(|frame| frame.presented.is_some()).collect();
+    let from_presented = display_ms > 0.0 && shown.len() > 2 && shown.len() * 5 >= ring.len() * 4;
+    let walked: &[&Frame] = if from_presented { &shown } else { &ring };
+    let steps: Vec<u32> = if from_presented {
+        std::iter::once(1)
+            .chain(walked.windows(2).map(|pair| {
+                let gap = (pair[1].presented.unwrap_or(0.0) - pair[0].presented.unwrap_or(0.0)) * 1000.0;
+                ((gap as f32 / display_ms) - STEP_SLACK).ceil().max(1.0) as u32
+            }))
+            .collect()
+    } else {
+        walked.iter().map(|frame| frame.steps(display_ms)).collect()
+    };
+    let (mut changed, mut same_work) = (0usize, 0usize);
+    for (k, pair) in walked.windows(2).enumerate() {
+        if display_ms <= 0.0 || steps[k] == steps[k + 1] {
+            continue;
+        }
+        changed += 1;
+        if (pair[1].stages.accounted() - pair[0].stages.accounted()).abs() < display_ms * rules.same_work {
             same_work += 1;
         }
     }
-    // Real moments of presentation beat frame lengths whenever a game can get
-    // them: a frame can be short and still reach the screen a step late, and
-    // only the screen knows which.
-    let shown: Vec<&Frame> = ring.iter().copied().filter(|frame| frame.presented.is_some()).collect();
-    let from_presented = display_ms > 0.0 && shown.len() > 2 && shown.len() * 5 >= ring.len() * 4;
+    // Over the whole run when nobody timed the screen: the ring is five
+    // seconds and a run is minutes, and a count of the ring alone would call
+    // a long smooth run torn because its last five seconds were.
     let (changes, pairs) = if from_presented {
-        let steps: Vec<u32> = shown
-            .windows(2)
-            .map(|pair| {
-                let gap = (pair[1].presented.unwrap_or(0.0) - pair[0].presented.unwrap_or(0.0)) * 1000.0;
-                ((gap as f32 / display_ms) - STEP_SLACK).ceil().max(1.0) as u32
-            })
-            .collect();
-        (steps.windows(2).filter(|two| two[0] != two[1]).count(), steps.len().saturating_sub(1))
+        (changed, walked.len().saturating_sub(1))
     } else {
         (frames.step_changes, frames.step_pairs)
     };
@@ -1624,6 +1640,43 @@ mod tests {
             by_screen.pacing.headline(Lang::Ru).contains("попадали на экран"),
             "{}",
             by_screen.pacing.headline(Lang::Ru)
+        );
+    }
+
+    /// Frames of the same length and the same work, reaching the screen one
+    /// step apart: the instrument must say that nearly every change came with
+    /// the work unchanged. Counting the changes from the screen and the work
+    /// from frame lengths gave 3 of 72, which reads as "the game's fault" and
+    /// is the opposite of the truth.
+    #[test]
+    fn steady_work_behind_a_late_picture_is_counted_as_steady() {
+        let mut frames = Frames::default();
+        frames.set_display_ms(Some(STEP_120));
+        let mut at = 0.0;
+        for index in 0..80u64 {
+            at += f64::from(STEP_120) / 1000.0;
+            frames.push(Frame {
+                index,
+                at,
+                total: 2.3,
+                stages: Stages { main: 2.3, ..Default::default() },
+                ..Default::default()
+            });
+        }
+        let ring: Vec<u64> = frames.frames().iter().map(|frame| frame.index).collect();
+        let mut shown = 0.0;
+        for (k, index) in ring.iter().enumerate() {
+            shown += f64::from(if k.is_multiple_of(2) { STEP_120 } else { STEP_120 * 2.0 }) / 1000.0;
+            frames.presented(*index, shown);
+        }
+        let verdict = judge(&frames, &Rules::default());
+        assert!(verdict.pacing.from_presented, "the screen's own times were ignored");
+        assert!(verdict.pacing.share_percent > 90.0, "share {}", verdict.pacing.share_percent);
+        assert!(
+            verdict.pacing.same_work * 10 >= verdict.pacing.count * 9,
+            "the work never changed, yet only {} of {} changes were called steady",
+            verdict.pacing.same_work,
+            verdict.pacing.count
         );
     }
 

@@ -113,6 +113,7 @@ pub fn build(
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     cameras: Query<Entity, With<Camera>>,
     targets: Query<&bevy::camera::RenderTarget>,
+    ui: Option<Res<bevy::ui::UiScale>>,
     letters: Res<PanelFont>,
     mut size: ResMut<StripSize>,
     made: Query<&ImageNode, With<FramesStrip>>,
@@ -132,7 +133,11 @@ pub fn build(
                 bevy::camera::RenderTarget::Image(image) => images.get(&image.handle).map(|made| made.width() as f32),
                 _ => None,
             });
-            (wide.fold(0.0f32, f32::max).max(960.0) - 24.0, 1.0)
+            // The interface is laid out in points and drawn at `UiScale`
+            // times that, so the strip asks for as many points as will fit
+            // and for an image of the pixels they become.
+            let scale = ui.map_or(1.0, |ui| ui.0.max(0.1));
+            ((wide.fold(0.0f32, f32::max).max(960.0) / scale) - 24.0, scale)
         }
     };
     let want = ((points * scale) as u32, (TALL * scale) as u32);
@@ -309,8 +314,14 @@ fn say(frames: &Frames, verdict: &Verdict, cursor: Option<u64>, lang: Lang, reco
     let ru = lang == Lang::Ru;
     // Not an em dash: the font Bevy ships has no glyph for it, and the panel
     // would show a box where the answer should be.
-    let nothing = if ru { "нет" } else { "none yet" };
-    let low = |ms: Option<f32>| ms.map_or(nothing.to_string(), |ms| format!("{ms:.1} ({:.0} fps)", 1000.0 / ms));
+    let nothing = if ru { "не знаю" } else { "unknown" };
+    // A hundred frames are needed before a worst hundredth means anything, and
+    // "none" would read as "nothing went wrong" rather than "ask me later".
+    let few = if ru { "мало кадров" } else { "too few frames" };
+    let low = |ms: Option<f32>| match ms {
+        Some(ms) => format!("{ms:.1} ({:.0} fps)", 1000.0 / ms),
+        None => few.to_string(),
+    };
     let stopped = match (recording, ru) {
         (true, _) => "",
         (false, true) => " | ЗАПИСЬ ОСТАНОВЛЕНА",
