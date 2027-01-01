@@ -205,7 +205,7 @@ pub fn judge(track: &Track, rules: &LeakRules) -> Option<Leak> {
         return None;
     }
     let first = kept.first().map(|p| p.1).unwrap_or(0.0);
-    let share_per_min = (first.abs() > f64::EPSILON).then(|| per_min / first * 100.0);
+    let share_per_min = (first.abs() > f64::EPSILON).then_some(per_min / first * 100.0);
     let judged_secs = f64::from(kept.last()?.0 - kept.first()?.0);
     // Still warming up: say nothing rather than something wrong.
     if judged_secs < rules.judge_from_secs {

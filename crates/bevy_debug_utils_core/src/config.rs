@@ -267,7 +267,7 @@ impl Budgets {
             // when the warm-up ended.
             let grew = entities.as_ref().and_then(|m| {
                 let (start, per_min) = (m.start?, m.slope_per_min?);
-                (start.abs() > f64::EPSILON).then(|| per_min * report.seconds / 60.0 / start * 100.0)
+                (start.abs() > f64::EPSILON).then_some(per_min * report.seconds / 60.0 / start * 100.0)
             });
             checks.push(Check::new("entity growth", grew, "%", Limit::AtMost(bound)));
         }
