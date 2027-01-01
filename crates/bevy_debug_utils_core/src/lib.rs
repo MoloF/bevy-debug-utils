@@ -47,6 +47,7 @@
 
 pub mod compare;
 pub mod config;
+pub mod frames;
 pub mod json;
 pub mod leak;
 pub mod report;
@@ -55,6 +56,9 @@ pub mod stats;
 
 pub use compare::{Change, Comparison, Noise, compare};
 pub use config::{Budgets, MetricsSettings, SettingsError};
+pub use frames::{
+    Blame, Event, Frame, Frames, Lang, Outside, Pacing, Rules as FrameRules, Saved, Spike, Stages, Verdict, judge,
+};
 pub use json::Json;
 pub use leak::{Confidence, Kind, Leak, LeakRules, scan};
 pub use report::{Build, Check, Environment, Hang, Limit, MetricSummary, Outcome, Report, track};

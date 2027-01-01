@@ -69,6 +69,16 @@ pub(super) fn drive(world: &mut World) {
             Ok(paths) => info!("soak report written: {}", paths.join(", ")),
             Err(e) => error!("soak report not written: {e}"),
         }
+        // Проценты говорят, что прогон рвало; кадры говорят, какой кадр и чем.
+        // Поэтому отчёт прибора пишется тем же прогоном, а не отдельным.
+        if let Some(frames) = world.get_resource::<super::instrument::DebugFrames>() {
+            match frames.write_report() {
+                Ok(paths) => {
+                    info!("frame report written: {}", paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                }
+                Err(e) => error!("frame report not written: {e}"),
+            }
+        }
     }
     let code = report.exit_code();
     if soak.exit {
