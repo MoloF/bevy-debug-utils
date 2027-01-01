@@ -10,7 +10,7 @@
 //!     .run();
 //! ```
 //!
-//! Press **F3**. The game's camera stops where it is and keeps rendering, at
+//! Press **`` ` ``** (backquote). The game's camera stops where it is and keeps rendering, at
 //! full size, into the inset in the corner. You fly the second camera with the
 //! mouse, WASD, Q and E; the wheel changes the speed. Every object is boxed in
 //! the colour of what happened to it in the player's frame: drawn, off screen,

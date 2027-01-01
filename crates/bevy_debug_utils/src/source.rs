@@ -474,7 +474,7 @@ pub struct DebugCameras {
     pub player: Option<ViewInfo>,
     /// The tool's free-flying camera. `None` while the tool is off.
     pub observer: Option<ViewInfo>,
-    /// True once F3 has parked the player's eye and handed input to the
+    /// True once the toggle key has parked the player's eye and handed input to the
     /// observer. The player's eye keeps rendering: that is what makes the
     /// occlusion verdict real.
     pub frozen: bool,

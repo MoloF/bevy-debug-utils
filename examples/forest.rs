@@ -6,7 +6,7 @@
 //! cargo run --example forest -- --shots shots
 //! ```
 //!
-//! Press F3, fly up and back, and press C twice: the level colours draw the
+//! Press `, fly up and back, and press C twice: the level colours draw the
 //! switch distances across the field as rings. Fly behind the wall and the
 //! trees it hides keep the colour of the reason they are gone, not of the place
 //! you are standing in.

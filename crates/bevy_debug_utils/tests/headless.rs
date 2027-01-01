@@ -277,7 +277,7 @@ fn the_culling_chain_adds_up() {
 }
 
 /// A camera that appeared while the tool was off must be the one that gets
-/// parked: a cut scene an hour ago should not decide what F3 stops today.
+/// parked: a cut scene an hour ago should not decide what the toggle stops today.
 #[test]
 fn a_camera_that_arrived_while_off_takes_over() {
     let mut app = app();
@@ -361,7 +361,7 @@ fn the_game_keeps_its_own_pause() {
     frames(&mut app, 2);
     // Our own pause on, then off again, then out of the tool altogether.
     press(&mut app, KeyCode::KeyP);
-    press(&mut app, KeyCode::F3);
+    press(&mut app, KeyCode::Backquote);
     frames(&mut app, 2);
     assert!(app.world().resource::<Time<Virtual>>().is_paused(), "the game's own pause was lifted");
 }

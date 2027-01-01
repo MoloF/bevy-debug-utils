@@ -94,7 +94,7 @@ impl DebugConfig {
 
 /// Keys for every mode.
 ///
-/// Written as strings: `"F3"`, `"C"`, `"Tab"`, `"1"`, `"LeftShift"`. See
+/// Written as strings: `"Backquote"`, `"C"`, `"Tab"`, `"1"`, `"LeftShift"`. See
 /// [`key_name::name_of`] for the full spelling of any key.
 #[derive(Deserialize, Clone, Debug)]
 #[serde(deny_unknown_fields, default)]
@@ -165,9 +165,11 @@ pub struct Keys {
 impl Default for Keys {
     fn default() -> Self {
         // F1 and F2 belong to Bevy's own dev tools; games own WASD, Shift, Esc
-        // and the digits. F3 is the one key free in both.
+        // and the digits. Backquote is free in both, and unlike F3 it reaches
+        // the window on every desktop: macOS gives F3 to Mission Control and
+        // F4 to Spotlight, so a press there only makes the screen slide away.
         Self {
-            toggle: KeyCode::F3,
+            toggle: KeyCode::Backquote,
             swap: KeyCode::Tab,
             tint: KeyCode::KeyC,
             legend: KeyCode::KeyL,
@@ -485,7 +487,7 @@ mod tests {
     #[test]
     fn defaults_need_no_file() {
         let config = DebugConfig::read_from(Path::new("/nonexistent-on-purpose")).unwrap();
-        assert_eq!(config.keys.toggle, KeyCode::F3);
+        assert_eq!(config.keys.toggle, KeyCode::Backquote);
     }
 
     #[test]
