@@ -212,6 +212,9 @@ impl Frame {
 /// kept for the whole run regardless, so nothing is lost when it wraps.
 pub const KEPT: usize = 600;
 
+/// How often the median of the ring is recomputed, in frames.
+const USUAL_EVERY: u32 = 15;
+
 /// How many spikes are kept whole before the instrument starts counting rather
 /// than keeping. Each costs a few hundred bytes.
 pub const SPIKES_KEPT: usize = 256;
@@ -238,6 +241,12 @@ pub struct Frames {
     rules: Rules,
     step_changes: usize,
     step_pairs: usize,
+    about: Option<String>,
+    /// The median frame, refreshed now and then rather than every frame:
+    /// sorting the ring sixty times a second is a cost the game would pay for
+    /// a number that moves by nothing in between.
+    usual_cached: f32,
+    usual_age: u32,
 }
 
 impl Default for Frames {
@@ -259,6 +268,9 @@ impl Frames {
             rules: Rules::default(),
             step_changes: 0,
             step_pairs: 0,
+            about: None,
+            usual_cached: 0.0,
+            usual_age: 0,
         }
     }
 
@@ -266,6 +278,18 @@ impl Frames {
     pub fn with_rules(mut self, rules: Rules) -> Self {
         self.rules = rules;
         self
+    }
+
+    /// A line about the screen for the report: which monitor, how often it
+    /// refreshes, how the game presents to it. Whoever knows it sets it; the
+    /// report prints it as given.
+    pub fn set_about(&mut self, about: Option<String>) {
+        self.about = about;
+    }
+
+    /// That line, if anyone set it.
+    pub fn about(&self) -> Option<&str> {
+        self.about.as_deref()
     }
 
     /// Tell the instrument the display's step, when the platform gives it.
@@ -292,6 +316,13 @@ impl Frames {
             self.ring.pop_front();
         }
         self.ring.push_back(frame);
+        // Refresh the median now and then; a spike is judged against it, and
+        // it moves by almost nothing between refreshes.
+        self.usual_age += 1;
+        if self.usual_age >= USUAL_EVERY || self.usual_cached == 0.0 {
+            self.usual_cached = self.usual();
+            self.usual_age = 0;
+        }
         self.keep_spike();
     }
 
@@ -303,7 +334,7 @@ impl Frames {
             return;
         }
         let middle = len - 2;
-        let usual = self.usual();
+        let usual = self.usual_cached;
         let frame = &self.ring[middle];
         let extra = frame.total - usual;
         if frame.total < usual * self.rules.spike_factor || extra < self.rules.spike_extra_ms {
@@ -387,6 +418,9 @@ impl Frames {
     }
 
     /// The usual frame of the ring: the median total, milliseconds.
+    ///
+    /// Exact, and walks the ring every time. [`Frames::push`] uses the cached
+    /// one instead; a verdict uses this.
     pub fn usual(&self) -> f32 {
         median(&mut self.ring.iter().map(|f| f.total).collect::<Vec<_>>())
     }
@@ -929,6 +963,7 @@ pub fn to_json(frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
         ("frames", Json::Number(verdict.frames as f64)),
         ("display_ms", Json::Number(f64::from(verdict.pacing.display_ms))),
         ("display_known", Json::Bool(verdict.pacing.display_known)),
+        ("display", Json::maybe_text(frames.about())),
         ("stutter_percent", Json::Number(f64::from(verdict.pacing.share_percent))),
         ("stutter_frames", Json::Number(verdict.pacing.count as f64)),
         ("stutter_frames_same_work", Json::Number(verdict.pacing.same_work as f64)),
@@ -942,7 +977,7 @@ pub fn to_json(frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
 }
 
 /// The same, as Markdown for a person.
-pub fn to_markdown(_frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
+pub fn to_markdown(frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
     let ru = lang == Lang::Ru;
     let mut out = String::new();
     out.push_str(if ru { "# Прибор кадра\n\n" } else { "# Frame instrument\n\n" });
@@ -973,6 +1008,9 @@ pub fn to_markdown(_frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
             verdict.pacing.display_ms
         )
     });
+    if let Some(about) = frames.about() {
+        out.push_str(&format!("{}{about}\n\n", if ru { "Экран: " } else { "Display: " }));
+    }
     if verdict.spikes.is_empty() {
         out.push_str(if ru { "Спайков нет.\n\n" } else { "No spikes.\n\n" });
     } else {

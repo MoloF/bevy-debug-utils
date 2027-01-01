@@ -52,6 +52,7 @@ use bevy_debug_utils_core::{
     Environment, Group, Leak, MetricSummary, MetricsSettings, Report, Track, VERSION, scan, track,
 };
 
+pub use bevy_debug_utils_core::MetricsSettings as Settings;
 pub use bevy_debug_utils_core::frames::{
     Blame, Event as FrameEvent, Frame, Frames, Lang, Pacing, Spike, Stages, Verdict,
 };

@@ -36,6 +36,11 @@ path = "examples/custom_source.rs"
 name = "stall"
 path = "examples/stall.rs"
 
+# What the instrument costs, with it on and with it off.
+[[example]]
+name = "cost"
+path = "examples/cost.rs"
+
 [dependencies]
 bevy = "=0.20.1"
 bevy_debug_utils = { path = "crates/bevy_debug_utils", features = ["all"] }
