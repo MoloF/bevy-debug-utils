@@ -74,7 +74,10 @@ pub(super) fn drive(world: &mut World) {
         if let Some(frames) = world.get_resource::<super::instrument::DebugFrames>() {
             match frames.write_report() {
                 Ok(paths) => {
-                    info!("frame report written: {}", paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
+                    info!(
+                        "frame report written: {}",
+                        paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+                    );
                 }
                 Err(e) => error!("frame report not written: {e}"),
             }

@@ -30,6 +30,12 @@ path = "examples/forest.rs"
 name = "custom_source"
 path = "examples/custom_source.rs"
 
+# Acceptance for the frame instrument: a stall planted inside the render
+# world, which no unit test can reach without a device.
+[[example]]
+name = "stall"
+path = "examples/stall.rs"
+
 [dependencies]
 bevy = "=0.19.0"
 bevy_debug_utils = { path = "crates/bevy_debug_utils", features = ["all"] }
