@@ -149,6 +149,12 @@ impl DebugFrames {
         self.label = label.into();
     }
 
+    /// A line about the screen for the report: which monitor, how often it
+    /// refreshes, how the game presents to it.
+    pub fn set_about(&mut self, about: Option<String>) {
+        self.ring.set_about(about);
+    }
+
     /// How often the screen refreshes, hertz, when the platform says. `None`
     /// puts the instrument back to guessing the step from the frames.
     pub fn set_display_hz(&mut self, hz: Option<f32>) {
@@ -162,9 +168,37 @@ impl DebugFrames {
 
     /// Writes the report: JSON for a script, Markdown for a person, and a
     /// trace an ordinary viewer opens. Returns the paths written.
+    ///
+    /// This does the work here and now, which costs a few milliseconds of the
+    /// frame that calls it -- fine at the end of a run, not fine while
+    /// somebody is playing. For that, [`DebugFrames::write_report_detached`].
     pub fn write_report(&self) -> Result<Vec<PathBuf>, std::io::Error> {
         let verdict = self.verdict();
         write_frames_report(&self.folder, &self.label, &self.ring, &verdict, self.lang)
+    }
+
+    /// The same, on a thread of its own.
+    ///
+    /// A tool that stutters while telling you about stutters is worse than no
+    /// tool: writing a report of six hundred frames took about seven
+    /// milliseconds of the frame that asked for it. The ring is copied here --
+    /// a few hundred kilobytes -- and everything else happens elsewhere.
+    pub fn write_report_detached(&self) {
+        let (ring, lang) = (self.ring.clone(), self.lang);
+        let (folder, label) = (self.folder.clone(), self.label.clone());
+        let verdict = self.verdict();
+        std::thread::Builder::new()
+            .name("debug-utils frame report".into())
+            .spawn(move || match write_frames_report(&folder, &label, &ring, &verdict, lang) {
+                Ok(paths) => {
+                    info!(
+                        "frame instrument: {}",
+                        paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+                    );
+                }
+                Err(e) => warn!("frame instrument: could not write the report: {e}"),
+            })
+            .ok();
     }
 }
 
@@ -314,6 +348,9 @@ struct FromRender(Arc<std::sync::Mutex<Vec<RenderReading>>>);
 #[derive(Resource)]
 struct RenderMark {
     start: Instant,
+    /// Around `PrepareViews`, where the swapchain texture is asked for.
+    views_start: Instant,
+    views_done: Instant,
     queue_done: Instant,
     render_done: Instant,
     cpu_start: Option<f64>,
@@ -323,7 +360,13 @@ struct RenderMark {
 pub(super) fn build(app: &mut App) {
     let mut frames = DebugFrames::default();
     if let Some(settings) = app.world().get_resource::<super::DebugMetricsSettings>() {
+        // Off means absent: a switched-off instrument must not cost even the
+        // branch of a system that still runs every frame.
+        if !settings.0.frames {
+            return;
+        }
         frames.write_to(settings.0.report_dir.clone(), "frames");
+        frames.ring = Frames::with_capacity(settings.0.frames_kept);
     }
     app.insert_resource(frames);
     let now = Instant::now();
@@ -346,7 +389,14 @@ pub(super) fn build(app: &mut App) {
         return;
     };
     render_app.insert_resource(shared);
-    render_app.insert_resource(RenderMark { start: now, queue_done: now, render_done: now, cpu_start: None });
+    render_app.insert_resource(RenderMark {
+        start: now,
+        views_start: now,
+        views_done: now,
+        queue_done: now,
+        render_done: now,
+        cpu_start: None,
+    });
     render_app.add_systems(
         Render,
         (
@@ -356,6 +406,13 @@ pub(super) fn build(app: &mut App) {
             // drawing begins -- marking it right after `Queue` would put
             // Bevy's whole Prepare inside our `render` and name the wrong
             // stage, which is exactly what the first acceptance run showed.
+            // `prepare_windows` asks the swapchain for the next texture and
+            // blocks there under vsync, and it sits in `PrepareViews`. Left
+            // inside `prepare`, a screen the game was waiting for would be
+            // reported as preparation that grew. It is bracketed out instead,
+            // and counted where it belongs: waiting for the screen.
+            render_views_begin.before(RenderSystems::PrepareViews).after(RenderSystems::Specialize),
+            render_views_end.after(RenderSystems::PrepareViews).before(RenderSystems::Queue),
             render_queued.after(RenderSystems::PrepareBindGroups).before(RenderSystems::Render),
             render_drawn.after(RenderSystems::Render).before(RenderSystems::Cleanup),
             render_end.after(RenderSystems::PostCleanup),
@@ -452,21 +509,62 @@ fn main_begin_inner(
     mark.cpu_start = cpu_now;
 }
 
-/// Takes the display's step from the monitor itself while there is one. With
-/// no window the step stays guessed from the frames, and every verdict says
-/// which of the two it used.
+/// Takes the display's step from the monitor the window is actually on, and
+/// keeps taking it: a window dragged to a 60 Hz screen from a 120 Hz one must
+/// not be judged by the screen it left. With no window the step stays unknown,
+/// and the picture is not judged at all.
 fn watch_the_monitor(
-    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    monitors: Query<&bevy::window::Monitor>,
     mut frames: ResMut<DebugFrames>,
-    mut asked: Local<bool>,
+    time: Res<Time<Real>>,
+    mut next_look: Local<f32>,
 ) {
-    if *asked {
+    let now = time.elapsed_secs();
+    if now < *next_look {
         return;
     }
-    let Some(monitor) = monitors.iter().next() else { return };
-    *asked = true;
+    // Once a second: moving a window is a thing people do by hand, and a query
+    // of every monitor is not a thing to do sixty times a second.
+    *next_look = now + 1.0;
+    let Ok(window) = windows.single() else { return };
+    let middle = match window.position {
+        bevy::window::WindowPosition::At(at) => {
+            at + IVec2::new(window.physical_width() as i32 / 2, window.physical_height() as i32 / 2)
+        }
+        _ => IVec2::ZERO,
+    };
+    let on = monitors
+        .iter()
+        .find(|monitor| {
+            let corner = monitor.physical_position;
+            let far = corner + IVec2::new(monitor.physical_width as i32, monitor.physical_height as i32);
+            middle.x >= corner.x && middle.y >= corner.y && middle.x < far.x && middle.y < far.y
+        })
+        .or_else(|| monitors.iter().next());
+    let Some(monitor) = on else { return };
     let hz = monitor.refresh_rate_millihertz.map(|mhz| f64::from(mhz) / 1000.0).filter(|hz| *hz > 1.0);
     frames.set_display_hz(hz.map(|hz| hz as f32));
+    frames.set_about(Some(format!(
+        "{} at {}, {}",
+        monitor.name.clone().unwrap_or_else(|| "unnamed monitor".into()),
+        hz.map_or("an unknown rate".to_string(), |hz| format!("{hz:.2} Hz")),
+        present_mode(window),
+    )));
+}
+
+/// How the game hands frames to the screen, in the words a person would search
+/// for. The mode decides whether a late frame waits a whole step or tears, so
+/// a report without it cannot be read.
+fn present_mode(window: &Window) -> &'static str {
+    match window.present_mode {
+        bevy::window::PresentMode::AutoVsync => "present mode AutoVsync (waits for the screen)",
+        bevy::window::PresentMode::AutoNoVsync => "present mode AutoNoVsync (does not wait)",
+        bevy::window::PresentMode::Fifo => "present mode Fifo (waits for the screen)",
+        bevy::window::PresentMode::FifoRelaxed => "present mode FifoRelaxed (waits, tears when late)",
+        bevy::window::PresentMode::Immediate => "present mode Immediate (does not wait, tears)",
+        bevy::window::PresentMode::Mailbox => "present mode Mailbox (does not wait, no tearing)",
+    }
 }
 
 /// The two keys of the instrument: stop on what is on the screen, and write
@@ -492,7 +590,9 @@ fn keys(
         }
     }
     if input.just_pressed(config.keys.frames_report) {
-        report_now(&frames);
+        // On its own thread: the person pressing this is usually chasing a
+        // stutter, and a tool that makes one while writing about one is a joke
+        frames.write_report_detached();
     }
 }
 
@@ -581,6 +681,14 @@ fn render_begin(world: &mut World) {
     }
 }
 
+fn render_views_begin(mut mark: ResMut<RenderMark>) {
+    mark.views_start = Instant::now();
+}
+
+fn render_views_end(mut mark: ResMut<RenderMark>) {
+    mark.views_done = Instant::now();
+}
+
 fn render_queued(mut mark: ResMut<RenderMark>) {
     mark.queue_done = Instant::now();
 }
@@ -598,11 +706,14 @@ fn render_end(world: &mut World) {
     let Some(count) = world.get_resource::<bevy::diagnostic::FrameCount>().copied() else { return };
     let Some(mark) = world.get_resource::<RenderMark>() else { return };
     let Some(out) = world.get_resource::<FromRender>() else { return };
+    // Waiting for the screen happens inside preparing, so it is taken out of
+    // it and added to the waiting it is.
+    let screen = ms(mark.views_start, mark.views_done);
     let reading = RenderReading {
         index: u64::from(count.0),
-        prepare: ms(mark.start, mark.queue_done),
+        prepare: (ms(mark.start, mark.queue_done) - screen).max(0.0),
         render: ms(mark.queue_done, mark.render_done),
-        present: ms(mark.render_done, now),
+        present: ms(mark.render_done, now) + screen,
         cpu_ms: cpu_span(mark.cpu_start, cpu_now),
         finished: now,
     };

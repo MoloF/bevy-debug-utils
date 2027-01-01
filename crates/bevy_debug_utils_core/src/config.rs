@@ -49,6 +49,12 @@ pub struct MetricsSettings {
     pub memory: bool,
     /// Seconds between memory readings.
     pub memory_every_secs: f64,
+    /// Keep the last frames whole, stage by stage, with what each one was
+    /// doing: the frame instrument. Off, none of its systems are added.
+    pub frames: bool,
+    /// How many frames it keeps for the panel. Spikes and frame lengths are
+    /// kept for the whole run regardless.
+    pub frames_kept: usize,
     /// Time the GPU passes with Bevy's render diagnostics, on adapters that can
     /// time all of them. Elsewhere the times stay unknown and the log says why.
     pub gpu_passes: bool,
@@ -108,6 +114,8 @@ impl Default for MetricsSettings {
             warmup_share: 1.0 / 3.0,
             memory: true,
             memory_every_secs: 1.0,
+            frames: true,
+            frames_kept: 600,
             gpu_passes: true,
             entities_by_component: true,
             assets: true,
