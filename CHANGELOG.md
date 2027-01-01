@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
+follows Bevy release for release: see the version table in the README.
+
+## [Unreleased]
+
+### Added
+
+- **Two real views, one verdict.** F3 parks the game's camera where it stands.
+  It keeps rendering, at the full size of the window, into an image shown in the
+  corner; a second camera draws the window and you fly it with the mouse, WASD,
+  Q and E, the wheel for speed. The two frames swap with one key.
+- **Verdicts.** Every object is boxed in the colour of what happened to it in
+  the parked eye's frame: drawn, off screen, occluded, too far, thinned, hidden,
+  unknown. Objects the player cannot see get a dashed box, so "gone" and "there"
+  never look the same. Colours are told apart by lightness as well as hue.
+- **Levels of detail.** A tint by level, so the switch distances read as rings
+  in the scene, and `level N of M` for each object, worked out from
+  `VisibilityRange`.
+- **The player's view frustum**, drawn from the parked eye with the near plane
+  in its own colour.
+- **A numbers line, a legend and a key menu**, all on `bevy_ui`, with no extra
+  dependency.
+- **Selection by aiming.** A crosshair in the middle of the observer's view and
+  a ray against the boxes the sources reported, so it picks a mesh, a cluster or
+  a chunk alike with no picking backend and no extra dependency. The panel then
+  gives the name, group, verdict, distance, level of how many, size on the
+  player's screen, triangles and vertices — `unknown` where nothing is known.
+- **Hide, solo and hold level N**, applied to the lists the two cameras draw, so
+  nothing is left behind when the tool goes off.
+- **Wireframe and bones**, each off, on the selected object, or on everything,
+  and each visible in both frames: the wireframe because it is part of the
+  mesh's own pipeline, the bones because they are drawn with no layer filter.
+- **Where the player may walk.** `add_debug_zones` takes a system that pushes
+  boxes, floor polygons and grid cells with an answer each: allowed, refused
+  with a reason in words, or unknown. Drawn in both frames, green and red with a
+  cross so it reads without colour. Cells go into one drawing rebuilt only on
+  change, so forty thousand of them cost one draw.
+- **One interface for any renderer.** `add_debug_source` takes an ordinary Bevy
+  system that pushes objects, verdicts, levels and per-step counters. Bevy
+  meshes have a source built in.
+- `add_debug_metric`, `add_debug_layer`, `copy_to_observer` for a game's own
+  numbers, drawings and look.
+- **Settings** in `debug_utils.ron`: every key, all seven verdict colours, the
+  level colours, the inset, the flight. Unknown fields are an error that names
+  the file, the line and the column.
+- **Examples** `minimal`, `forest` and `custom_source`, each with
+  `--shots <dir>`: no window, a picture of every mode, then exit.
+
+### Notes
+
+- Nothing outside Bevy, `serde` and `ron` is pulled in.
+- The tool stays asleep in an app with no window, input or assets, so a
+  dedicated server or a game's own headless test is unaffected.
+- Bevy 0.19 can read the wrong position when it picks the level of detail a sun
+  shadow is cast from, as soon as there is a second camera. The tool works around
+  it, so the parked frame keeps its shadows; `docs/how-it-works.md` has the
+  details.

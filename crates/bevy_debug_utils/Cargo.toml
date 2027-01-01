@@ -1,0 +1,66 @@
+[package]
+name = "bevy_debug_utils"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT OR Apache-2.0"
+description = "Park the player's eye, fly away, and see the frame the game really drew: verdicts, LOD, frustum, metrics"
+repository = "https://github.com/MoloF/bevy-debug-utils"
+readme = "../../README.md"
+keywords = ["bevy", "debug", "culling", "lod", "profiling"]
+categories = ["development-tools::debugging", "game-development"]
+publish = false
+
+[features]
+default = ["cameras", "overlays", "metrics", "names"]
+# Everything, including the parts that pull extra Bevy features.
+all = ["cameras", "overlays", "metrics", "names"]
+
+# The observer camera, the parked player eye, the inset frame.
+cameras = []
+# Gizmos, tints, legend, HUD, key menu. Needs the two cameras to draw over.
+overlays = ["cameras"]
+# Frame times, memory, counters, leak hunting, the metrics panel, and writing a
+# run report. Reports are not a feature of their own: metrics you cannot write
+# down are metrics you cannot act on, and the writing costs no dependency.
+metrics = []
+
+# Component type names, which is what lets the leak scan say *what* is leaking.
+# Bevy strips them unless its own `debug` feature is on, and then
+# `entities.component.*` is empty -- the panel says so rather than going quiet.
+# In `default`, because a debug tool with nameless leaks is half a tool; turn it
+# off with `default-features = false` if you count bytes.
+names = ["bevy/debug"]
+
+# Features that will appear as the pieces land, named here so nobody writes
+# `features = ["pick"]` today and wonders why nothing happens: there are none.
+# Selection needs no feature -- aim the observer and press the select key.
+
+[dependencies]
+bevy = { version = "=0.19.0", default-features = false, features = [
+    "std",
+    "bevy_asset",
+    "bevy_camera",
+    "bevy_color",
+    "bevy_core_pipeline",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "bevy_image",
+    "bevy_light",
+    "bevy_log",
+    "bevy_mesh",
+    "bevy_pbr",
+    "bevy_render",
+    "bevy_text",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_window",
+    "default_font",
+    "png",
+] }
+bevy_debug_utils_core = { path = "../bevy_debug_utils_core" }
+ron = "0.12"
+serde = { version = "1", features = ["derive"] }
+
+[lints.rust]
+missing_docs = "warn"

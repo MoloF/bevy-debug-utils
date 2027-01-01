@@ -1,0 +1,4 @@
+# Long lines are easier to read than a column of broken arguments, and the code
+# is mostly system signatures.
+max_width = 120
+use_small_heuristics = "Max"

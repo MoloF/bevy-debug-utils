@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "bevy-0.*"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      # Bevy needs these on Linux; the tool itself needs nothing extra.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The headless tests are the ones that matter: a debug tool that takes a
+      # game down with it is worse than the bug it was looking for.
+      - run: cargo test --workspace
+      - run: cargo build --examples
+
+  no-default-features:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      # Every feature combination a user might actually pick must compile.
+      - run: cargo check -p bevy_debug_utils --no-default-features
+      - run: cargo check -p bevy_debug_utils --no-default-features --features cameras
+      - run: cargo check -p bevy_debug_utils --no-default-features --features overlays
+      - run: cargo check -p bevy_debug_utils --no-default-features --features metrics
+      - run: cargo check -p bevy_debug_utils --features all

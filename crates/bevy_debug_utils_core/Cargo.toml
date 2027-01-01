@@ -1,0 +1,18 @@
+[package]
+name = "bevy_debug_utils_core"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "Engine-free core of bevy_debug_utils: statistics, reports, leak detection"
+repository = "https://github.com/MoloF/bevy-debug-utils"
+readme = "../../README.md"
+keywords = ["bevy", "debug", "profiling", "statistics"]
+categories = ["development-tools::profiling"]
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+
+[lints.rust]
+missing_docs = "warn"

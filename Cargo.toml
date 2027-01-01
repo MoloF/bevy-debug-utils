@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/bevy_debug_utils", "crates/bevy_debug_utils_core"]
+
+# The workspace root is also the examples package, so `cargo run --example forest`
+# works from a fresh clone with no `-p` flag.
+[package]
+name = "bevy_debug_utils_examples"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT OR Apache-2.0"
+
+# `examples/common.rs` is shared scene code, not an example of its own.
+autoexamples = false
+
+[lib]
+name = "example_common"
+path = "examples/common.rs"
+
+[[example]]
+name = "minimal"
+path = "examples/minimal.rs"
+
+[[example]]
+name = "forest"
+path = "examples/forest.rs"
+
+[[example]]
+name = "custom_source"
+path = "examples/custom_source.rs"
+
+[dependencies]
+bevy = "=0.19.0"
+bevy_debug_utils = { path = "crates/bevy_debug_utils", features = ["all"] }
+
+# Bevy is unusable without optimisation even in a debug build; our own code stays
+# debuggable. Debug info for other people's packages is what makes a target
+# folder grow to tens of gigabytes, and nobody reads a line number inside Bevy:
+# line tables for our own code, none for the rest. A stack still names the
+# functions, it just does not name the lines inside them.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
