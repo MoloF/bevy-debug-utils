@@ -151,6 +151,11 @@ pub struct Keys {
     /// The metrics panel: times, memory, counts, what is growing.
     #[serde(with = "key_name")]
     pub metrics: KeyCode,
+    /// Show and hide the strip of frames. Its own key, and it works with the
+    /// observer off: a person hunting a stutter is playing the game, not
+    /// flying around it.
+    #[serde(with = "key_name")]
+    pub frames_panel: KeyCode,
     /// Stop and start the frame instrument's recording, to look at a spike.
     #[serde(with = "key_name")]
     pub frames_pause: KeyCode,
@@ -194,8 +199,12 @@ impl Default for Keys {
             skeleton: KeyCode::KeyN,
             zones: KeyCode::KeyK,
             metrics: KeyCode::KeyF,
-            frames_pause: KeyCode::KeyL,
-            frames_report: KeyCode::KeyO,
+            // T for the timeline, Y beside it to stop it, R to write it down.
+            // L and O are taken by the legend and by solo: two things on one
+            // key is a tool that surprises people.
+            frames_panel: KeyCode::KeyT,
+            frames_pause: KeyCode::KeyY,
+            frames_report: KeyCode::KeyR,
             fast: KeyCode::ShiftLeft,
             down: KeyCode::KeyQ,
             up: KeyCode::KeyE,
@@ -306,6 +315,11 @@ pub struct ViewSettings {
     /// `"ru"`. Field names, the JSON and the code stay English whatever this
     /// says, so one script reads every report.
     pub language: String,
+    /// A font file for the panel, by path. The font Bevy ships has Latin and
+    /// nothing else, so a panel set to a language written in another alphabet
+    /// shows boxes until this points at a font that has it. Empty means the
+    /// built-in one.
+    pub font: String,
 }
 
 impl ViewSettings {
@@ -330,6 +344,7 @@ impl Default for ViewSettings {
             show_culled: true,
             max_zone_cells: 40_000,
             language: "en".into(),
+            font: String::new(),
         }
     }
 }
@@ -341,6 +356,9 @@ pub struct StartSettings {
     /// Park the player's eye the moment the game opens. Handy for a screenshot
     /// run; a nuisance otherwise.
     pub frozen: bool,
+    /// Show the strip of frames from the first moment. For a game whose
+    /// stutters are being hunted, this is the one thing worth having open.
+    pub frames: bool,
     /// Which tint is selected at the start.
     pub tint: TintName,
     /// Legend on at the start.
@@ -361,6 +379,7 @@ impl Default for StartSettings {
     fn default() -> Self {
         Self {
             frozen: false,
+            frames: false,
             tint: TintName::Verdict,
             legend: true,
             frustum: true,

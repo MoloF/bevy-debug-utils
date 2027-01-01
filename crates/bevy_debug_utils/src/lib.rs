@@ -226,23 +226,25 @@ impl Plugin for DebugUtilsPlugin {
             // take it away again. Each is a cheap early return when idle.
             app.add_systems(PostUpdate, (modes::wireframe, zones::draw_cells).in_set(Draw));
             #[cfg(feature = "metrics")]
-            {
-                app.init_resource::<frames_panel::Cursor>();
-                app.add_systems(
-                    PostUpdate,
-                    (panel::build, panel::update, frames_panel::build, frames_panel::update)
-                        .chain()
-                        .in_set(Draw)
-                        .after(overlay::update_help)
-                        .run_if(state::debug_on),
-                );
-                // The arrow keys walk the ring whether or not the panel is
-                // open: stopping the recording and stepping back is the whole
-                // point, and it must not need two keys pressed in order.
-                app.add_systems(Update, frames_panel::walk);
-            }
+            app.add_systems(
+                PostUpdate,
+                (panel::build, panel::update).chain().in_set(Draw).after(overlay::update_help).run_if(state::debug_on),
+            );
         } else {
             info!("bevy_debug_utils: no gizmo plugin, the overlay is off");
+        }
+
+        // The strip of frames is not part of the observer and must not wait
+        // for it: a stutter is hunted while playing, and a second camera
+        // changes the very frame somebody came to look at. Its own key, its
+        // own place at the bottom of the window, no gizmos needed.
+        #[cfg(all(feature = "overlays", feature = "metrics"))]
+        {
+            app.init_resource::<frames_panel::Cursor>();
+            app.init_resource::<frames_panel::StripSize>();
+            app.init_resource::<frames_panel::PanelFont>();
+            app.add_systems(PostUpdate, (frames_panel::load_font, frames_panel::build, frames_panel::update).chain());
+            app.add_systems(Update, frames_panel::walk);
         }
 
         #[cfg(feature = "metrics")]
