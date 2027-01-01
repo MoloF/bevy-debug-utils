@@ -1,6 +1,6 @@
 [package]
 name = "bevy_debug_utils"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -37,7 +37,7 @@ names = ["bevy/debug"]
 # Selection needs no feature -- aim the observer and press the select key.
 
 [dependencies]
-bevy = { version = "=0.19.0", default-features = false, features = [
+bevy = { version = "=0.20.1", default-features = false, features = [
     "std",
     "bevy_asset",
     "bevy_camera",

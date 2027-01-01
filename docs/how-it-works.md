@@ -170,7 +170,8 @@ observer far away, and fails the run if they differ.
 
 ### A shadow's level of detail is looked up with the wrong world's entity
 
-`bevy_render-0.19.0/src/view/mod.rs`, lines 1083–1096. For a **directional**
+`bevy_render/src/view/mod.rs` — 0.19.0 lines 1083–1096, 0.20.1 lines 1261–1275.
+For a **directional**
 light's shadow map, the position that decides which level of detail casts a
 shadow is fetched like this:
 
@@ -213,6 +214,23 @@ from the levels the **player's** eye chose.
 When the number is taken before we get to it, the game already draws that way
 without the tool, and we leave it alone.
 
+**Still true in Bevy 0.20.1, and measured, not assumed.** The lookup is at
+`bevy_render-0.20.1/src/view/mod.rs:1261-1275`; the field became
+`Option<MainEntity>` and nothing else changed — the number is still the main
+world's and the query is still the render world's. Taking the workaround out and
+running `forest --shots` on 0.20.1 gives:
+
+```
+forest-player-frame.png          matches the game's own frame
+forest-game-again.png            matches the game's own frame
+forest-player-frame-overhead.png the player's frame changed:
+                                 3.33% of the channels differ by more than 2, worst 173
+```
+
+With the workaround in, all three match. Only the overhead case breaks, which is
+what a collision of numbers looks like: the observer has to be the view whose
+number lands on the player's camera, and from the side it was not.
+
 `forest --shots` checks the result: the parked eye's own frame against the
 game's, pixel by pixel, with the observer far to the side and straight above. It
 fails the run if they differ, whatever the cause.
@@ -232,7 +250,7 @@ The parts that move between releases, in the order they are likely to:
    and the shadow lookup in `prepare_view_uniforms` are the first things to
    re-read. Once Bevy fixes the lookup, `src/eye_ids.rs` can go;
 2. the names in `bevy_camera::visibility` — `VisibleEntities`'s field type
-   changed name between 0.19 and 0.20, which is why the copy clones the whole
+   changed name between 0.19 and 0.20 (`TypeIdMap` -> `TypeIdHashMap`), which is why the copy clones the whole
    struct and never names that type;
 3. the dev-tools shaders — `.wgsl` in 0.19, `.wesl` in 0.20;
 4. UI components and their required components;

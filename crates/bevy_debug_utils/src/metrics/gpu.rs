@@ -18,13 +18,16 @@
 //! the opaque 3D pass, the prepass, the deferred passes -- use `pass_span`,
 //! which writes them inside the render pass and needs `INSIDE_PASSES`. Without
 //! that, `DiagnosticsRecorder::write_timestamp` returns `None` and the pass is
-//! **skipped in silence** (`bevy_render-0.19.0/src/diagnostic/internal.rs`,
+//! **skipped in silence** (`bevy_render/src/diagnostic/internal.rs`,
 //! `if is_inside_pass && !self.supports_timestamps_inside_passes`).
 //!
-//! On Metal the two are gated separately in wgpu-hal: `TIMESTAMP_QUERY` and
-//! `INSIDE_ENCODERS` on `STAGE_BOUNDARIES`, `INSIDE_PASSES` on
-//! `INSIDE_WGPU_PASSES` (`wgpu-hal-29.0.4/src/metal/adapter.rs`). Plenty of
-//! Apple GPUs have the first and not the second.
+//! On Metal the three are gated separately in wgpu-hal, and wgpu 30 split them
+//! further than wgpu 29 did: `TIMESTAMP_QUERY` on `STAGE_BOUNDARIES`,
+//! `INSIDE_ENCODERS` on **`ON_BLIT_ENCODER`** and `INSIDE_PASSES` on
+//! `INSIDE_WGPU_PASSES` (`wgpu-hal-30.0.2/src/metal/adapter.rs`). In wgpu 29
+//! the first two were set together from `STAGE_BOUNDARIES`, so having one meant
+//! having the other; now an adapter may offer `TIMESTAMP_QUERY` alone. Plenty
+//! of Apple GPUs have the first and not the third.
 //!
 //! So on those machines the passes that *can* be timed are the cheap ones, and
 //! adding them up would report a frame's GPU time as a fraction of a
@@ -51,6 +54,7 @@ use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::WgpuFeatures;
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::settings::WgpuSettingsPriority;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy_debug_utils_core::{Environment, Group, track};
 
@@ -62,7 +66,7 @@ const RENDER_PREFIX: &str = "render/";
 const GPU_SUFFIX: &str = "/elapsed_gpu";
 
 /// What to tell a game whose adapter cannot time GPU work at all.
-const NO_TIMESTAMPS: &str = "gpu pass times are unknown: this adapter has no TIMESTAMP_QUERY. Bevy enables it wherever the adapter offers it; if your game narrows WgpuSettingsPriority, pass bevy_debug_utils::metrics::gpu::request_timestamps() to RenderPlugin.";
+const NO_TIMESTAMPS: &str = "gpu pass times are unknown: this adapter gives no TIMESTAMP_QUERY, or no TIMESTAMP_QUERY_INSIDE_ENCODERS, and Bevy times nothing without both. Bevy enables whatever the adapter offers under the default priority; if your game narrows WgpuSettingsPriority, pass bevy_debug_utils::metrics::gpu::request_timestamps() to RenderPlugin to get it back. Neither the tool nor you should demand the features outright: a required feature the adapter lacks stops the device being created at all.";
 
 /// Wgpu settings that ask for GPU timing explicitly.
 ///
@@ -70,14 +74,28 @@ const NO_TIMESTAMPS: &str = "gpu pass times are unknown: this adapter has no TIM
 /// feature the adapter offers. Use it when the game narrows the priority and
 /// still wants pass times.
 ///
-/// It deliberately does **not** ask for `TIMESTAMP_QUERY_INSIDE_PASSES`.
-/// Required features that the adapter lacks make device creation fail, and on
-/// many Apple GPUs that one is missing -- a debug tool must never be the
-/// reason a game refuses to start.
+/// It **requires nothing**. It asks for the full-functionality priority, under
+/// which Bevy enables every feature the adapter offers, timestamps among them.
+///
+/// Demanding a feature is not an option here. A required feature the adapter
+/// lacks makes device creation fail (`bevy_render/src/renderer/mod.rs`, the
+/// `unwrap` on `request_device`), and a debug tool must never be the reason a
+/// game refuses to start. `TIMESTAMP_QUERY_INSIDE_PASSES` is missing on many
+/// Apple GPUs, and since wgpu 30 `TIMESTAMP_QUERY_INSIDE_ENCODERS` can be
+/// missing there as well, because Metal gates it on `ON_BLIT_ENCODER` rather
+/// than on the same flag as `TIMESTAMP_QUERY`.
+///
+/// Nor would asking for `TIMESTAMP_QUERY` alone help: Bevy's recorder checks
+/// `supports_timestamps_inside_encoders` first and returns `None` for every
+/// span without it (`bevy_render/src/diagnostic/internal.rs`,
+/// `fn write_timestamp`). Timing needs **both**, and both are the adapter's to
+/// give.
+///
+/// A game that must keep a narrower priority and still wants pass times has to
+/// ask for `TIMESTAMP_QUERY | TIMESTAMP_QUERY_INSIDE_ENCODERS` itself, and only
+/// after reading them off its own adapter.
 pub fn request_timestamps() -> WgpuSettings {
-    let mut settings = WgpuSettings::default();
-    settings.features |= WgpuFeatures::TIMESTAMP_QUERY | WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    settings
+    WgpuSettings { priority: WgpuSettingsPriority::Functionality, ..default() }
 }
 
 /// What the adapter can actually time, decided once the device exists.
@@ -257,7 +275,7 @@ pub fn surface_of(windows: &Query<&Window>) -> Option<(u32, u32)> {
 
 /// Which Bevy this branch is built against. One branch of the repository per
 /// Bevy release, so this is a constant; it is pinned in the manifest with `=`.
-const BEVY_VERSION: &str = "0.19";
+const BEVY_VERSION: &str = "0.20";
 
 #[cfg(test)]
 mod tests {
@@ -298,8 +316,13 @@ mod tests {
     #[test]
     fn the_helper_never_forces_the_capability_that_cannot_be_forced() {
         let asked = request_timestamps().features;
-        assert!(asked.contains(WgpuFeatures::TIMESTAMP_QUERY));
+        // Not one of the three is demanded: a required feature the adapter
+        // lacks stops the device being created, and the game with it. The
+        // priority is what asks for them, and it asks for whatever is there.
+        assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY));
         assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES));
+        assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS));
+        assert!(matches!(request_timestamps().priority, WgpuSettingsPriority::Functionality));
     }
 
     #[test]

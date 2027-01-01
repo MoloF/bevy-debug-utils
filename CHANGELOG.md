@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 follows Bevy release for release: see the version table in the README.
 
+## [0.2.0] — Bevy 0.20
+
+Everything below, on Bevy 0.20.1, and with it wgpu 30. The three traps in Bevy's
+own code are all still there, so the workarounds stay; `docs/how-it-works.md`
+says where each one now lives.
+
+### Changed
+
+- `bevy` 0.19.0 -> 0.20.1, `wgpu` 29 -> 30.
+- `metrics::gpu::request_timestamps()` no longer demands any feature. It asks
+  for the full-functionality priority instead, under which Bevy enables whatever
+  the adapter offers. Demanding one it lacks stops the device being created and
+  the game with it — and since wgpu 30 Metal gates `TIMESTAMP_QUERY` and
+  `TIMESTAMP_QUERY_INSIDE_ENCODERS` separately, so an adapter may well have one
+  without the other. Timing needs both: Bevy's recorder returns `None` for every
+  span without the second.
+
 ## [Unreleased]
 
 ### Added
@@ -54,7 +71,9 @@ follows Bevy release for release: see the version table in the README.
 - Nothing outside Bevy, `serde` and `ron` is pulled in.
 - The tool stays asleep in an app with no window, input or assets, so a
   dedicated server or a game's own headless test is unaffected.
-- Bevy 0.19 can read the wrong position when it picks the level of detail a sun
-  shadow is cast from, as soon as there is a second camera. The tool works around
-  it, so the parked frame keeps its shadows; `docs/how-it-works.md` has the
-  details.
+- Bevy can read the wrong position when it picks the level of detail a sun
+  shadow is cast from, as soon as there is a second camera. Still true in 0.20.1
+  (`bevy_render/src/view/mod.rs`, the lookup of `auxiliary_entity`): the number
+  comes from the main world and is looked up in the render world. The tool works
+  around it, so the parked frame keeps its shadows; `docs/how-it-works.md` has
+  the details.

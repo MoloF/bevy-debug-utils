@@ -1,9 +1,11 @@
 //! Keeps the sun's shadows in the parked frame.
 //!
-//! Bevy 0.19 picks the level of detail a *directional* light's shadow is cast
+//! Bevy picks the level of detail a *directional* light's shadow is cast
 //! from by looking the camera up in the render world — with the camera's
 //! **main-world** entity (`bevy_render/src/view/mod.rs`, `prepare_view_uniforms`:
-//! `views.get(retained_view_entity.auxiliary_entity.entity())`). The two worlds
+//! `views.get(*retained_view_entity.auxiliary_entity?)`; 0.19 spelled it
+//! `.entity()`, 0.20.1 made the field an `Option` and changed nothing else).
+//! The two worlds
 //! number their entities separately, so that lookup normally finds nothing and
 //! falls back to the eye marked `ShadowLodOrigin`, which is right. But when a
 //! render-world *view* happens to carry the same number, its position is used

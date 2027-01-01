@@ -32,7 +32,7 @@
 ```toml
 # Cargo.toml твоей игры
 [dependencies]
-bevy_debug_utils = { git = "https://github.com/MoloF/bevy-debug-utils", branch = "bevy-0.19", optional = true }
+bevy_debug_utils = { git = "https://github.com/MoloF/bevy-debug-utils", branch = "bevy-0.20", optional = true }
 
 [features]
 debug = ["dep:bevy_debug_utils"]
@@ -91,7 +91,10 @@ cargo run                      # сборка для игроков: ни стр
 | Bevy | крейт | ветка | состояние |
 |---|---|---|---|
 | 0.19 | 0.1.x | `bevy-0.19` | готово |
-| 0.20 | 0.2.x | `main` | **в работе** — не бери `main` в расчёте на 0.20 |
+| 0.20 | 0.2.x | `bevy-0.20` | готово |
+
+`main` идёт за самым свежим выпуском, который инструмент держит; бери ветку,
+если хочешь остаться на одной версии Bevy.
 
 Инструмент идёт выпуск в выпуск за Bevy: крейт на две версии сразу ломается на
 первой разнице в мире рендера, поэтому ветка на выпуск, а разница держится в

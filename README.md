@@ -31,7 +31,7 @@ in the one you ship.
 ```toml
 # Cargo.toml of your game
 [dependencies]
-bevy_debug_utils = { git = "https://github.com/MoloF/bevy-debug-utils", branch = "bevy-0.19", optional = true }
+bevy_debug_utils = { git = "https://github.com/MoloF/bevy-debug-utils", branch = "bevy-0.20", optional = true }
 
 [features]
 debug = ["dep:bevy_debug_utils"]
@@ -90,7 +90,10 @@ benches, not to `main.rs`. A game that put it there would not compile.
 | Bevy | crate | branch | state |
 |---|---|---|---|
 | 0.19 | 0.1.x | `bevy-0.19` | ready |
-| 0.20 | 0.2.x | `main` | **in progress** — do not take `main` expecting 0.20 yet |
+| 0.20 | 0.2.x | `bevy-0.20` | ready |
+
+`main` follows the newest release the tool supports; take a branch when you want
+to stay on one Bevy version.
 
 The tool follows Bevy release for release: a crate that spans two Bevy versions
 breaks on the first difference in the render world, so there is a branch per

@@ -31,7 +31,7 @@ name = "custom_source"
 path = "examples/custom_source.rs"
 
 [dependencies]
-bevy = "=0.19.0"
+bevy = "=0.20.1"
 bevy_debug_utils = { path = "crates/bevy_debug_utils", features = ["all"] }
 
 # Bevy is unusable without optimisation even in a debug build; our own code stays
