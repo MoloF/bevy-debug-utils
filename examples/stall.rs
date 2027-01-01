@@ -31,7 +31,7 @@ const STALL: std::time::Duration = std::time::Duration::from_millis(40);
 const IN_PREPARE: u32 = 30;
 const IN_RENDER: u32 = 60;
 /// How many frames the run lasts.
-const FRAMES: u32 = 100;
+const FRAMES: u32 = 260;
 /// A 4K-class window, so the strip is judged at the size it will be seen at.
 const SHOT_SIZE: UVec2 = UVec2::new(3200, 1800);
 
@@ -108,6 +108,7 @@ fn for_shots(
     mut config: ResMut<bevy_debug_utils::config::DebugConfig>,
     mut state: ResMut<bevy_debug_utils::state::DebugState>,
     mut frames: ResMut<DebugFrames>,
+    mut scale: ResMut<bevy::ui::UiScale>,
 ) {
     let image = images.add(Image::new_target_texture(
         SHOT_SIZE.x,
@@ -131,6 +132,9 @@ fn for_shots(
     }
     frames.speak(Lang::Ru);
     frames.set_display_hz(Some(120.0));
+    // A retina window draws its interface at twice the points; the pictures
+    // must be taken the way the panel will actually be seen.
+    scale.0 = 2.0;
     let _ = &mut state;
 }
 
@@ -149,11 +153,19 @@ fn shoot(
     let at = count.0;
     // The picture is of an ordinary game: the strip on, the observer off.
     (state.frames, state.on) = (true, false);
-    let (first, second, third) = (IN_RENDER + 12, IN_RENDER + 16, IN_RENDER + 24);
+    // Late enough that the worst hundredth means something and the frames of
+    // loading have walked off the left of the strip.
+    let (first, second, third) = (IN_RENDER + 150, IN_RENDER + 160, IN_RENDER + 175);
     if at == first {
         take(&mut commands, &mut shots, "panel-playing");
     }
-    if at == second - 2 {
+    // Loading is over: the spikes of the first seconds are not how the game
+    // plays. Before the planted stalls, so they are still what the run is
+    // judged on.
+    if at == IN_PREPARE - 10 {
+        frames.restart();
+    }
+    if at == second - 8 {
         // Stop on the spike and stand on it, as the keys would.
         frames.pause();
         cursor.0 = Some(u64::from(IN_RENDER));
@@ -161,7 +173,9 @@ fn shoot(
     if at == second {
         take(&mut commands, &mut shots, "panel-stopped-on-spike");
     }
-    if at == third - 2 {
+    // Ten frames before the picture: the panel redraws every four, and a
+    // picture taken two frames after a change shows the state before it.
+    if at == third - 10 {
         frames.resume();
         // Every other frame reaching the screen a step late: the fault the eye
         // sees when no frame is slow. Told to the instrument the way a game
@@ -191,8 +205,11 @@ fn stall_in_prepare(count: Res<bevy::diagnostic::FrameCount>) {
     }
 }
 
-fn stall_in_render(count: Res<bevy::diagnostic::FrameCount>) {
-    if count.0 == IN_RENDER {
+fn stall_in_render(count: Res<bevy::diagnostic::FrameCount>, shots: Option<Res<Shots>>) {
+    // Before each picture as well, so the line under the strip is pointing at
+    // a stall we planted and not at the cost of taking the picture itself.
+    let for_pictures = shots.is_some() && [IN_RENDER + 144, IN_RENDER + 154, IN_RENDER + 169].contains(&count.0);
+    if count.0 == IN_RENDER || for_pictures {
         std::thread::sleep(STALL);
     }
 }
