@@ -106,7 +106,7 @@ game. Every key is set in `debug_utils.ron`.
 
 | Key | What |
 |---|---|
-| `` ` `` | observer on and off (`F3` on macOS is Mission Control's, so it never reaches a window) |
+| `` ` `` | observer on and off (`F3` on macOS is Mission Control's, so it never reaches a window). The key left of `1` counts whichever it sends, `Backquote` or `IntlBackslash` |
 | `Tab` | swap the big picture and the inset |
 | `C` | tint: off, verdict, level, group |
 | `B` | boxes on and off |

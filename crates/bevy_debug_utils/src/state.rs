@@ -176,7 +176,7 @@ pub fn keys(
     mut layers: Option<ResMut<DebugLayers>>,
 ) {
     let k = &config.keys;
-    if key.just_pressed(k.toggle) {
+    if key.just_pressed(k.toggle) || (k.toggle == KeyCode::Backquote && key.just_pressed(KeyCode::IntlBackslash)) {
         state.on = !state.on;
         if !state.on {
             // Leaving the tool must leave the game exactly as it was -- the

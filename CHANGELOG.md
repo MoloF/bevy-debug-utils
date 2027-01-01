@@ -28,6 +28,8 @@ says where each one now lives.
 - The key that turns the observer on is now `` ` `` (backquote), not `F3`. On
   macOS the window never sees `F3`: Mission Control takes it, the desktop slides
   away and the game looks frozen. Set `keys: (toggle: "F3")` to have it back.
+  While the default stands, `IntlBackslash` counts as the same key: that is
+  what an ISO keyboard sends from the place left of `1`.
 
 ### Added
 
