@@ -67,6 +67,10 @@ pub struct DebugState {
     /// The metrics panel. Its own key, because the numbers line is about the
     /// frame and this is about the run.
     pub metrics: bool,
+    /// The strip of frames. Its own key as well, and it does not need the
+    /// observer: a stutter is hunted while playing, and a second camera
+    /// changes the very frame you came to look at.
+    pub frames: bool,
     /// Game time is paused *by us*. The observer keeps flying.
     pub paused: bool,
     /// Whether the game had already paused its own time before we touched it,
@@ -97,6 +101,7 @@ impl DebugState {
             skeleton: Reach::Off,
             zones: false,
             metrics: false,
+            frames: start.frames,
             paused: false,
             paused_before: None,
             selected: None,

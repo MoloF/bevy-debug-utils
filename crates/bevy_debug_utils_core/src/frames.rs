@@ -458,12 +458,15 @@ impl Frames {
         median(&mut self.ring.iter().map(|f| f.total).collect::<Vec<_>>())
     }
 
-    /// The worst one per cent and one per mille of the whole run,
-    /// milliseconds -- what players call `1% low` and `0.1% low`, as a time
-    /// rather than a rate. `None` while there are too few frames to mean
-    /// anything.
-    pub fn lows(&self) -> (Option<f32>, Option<f32>) {
-        let mut totals = self.all_totals.clone();
+    /// The worst one per cent and one per mille of the run, milliseconds --
+    /// what players call `1% low` and `0.1% low`, as a time rather than a
+    /// rate. `None` while there are too few frames to mean anything.
+    ///
+    /// Frames from before `skip_secs` are left out: a loading screen is not
+    /// how the game plays.
+    pub fn lows_after(&self, skip_secs: f64) -> (Option<f32>, Option<f32>) {
+        let from = self.settled_from(skip_secs);
+        let mut totals = self.all_totals[from.min(self.all_totals.len())..].to_vec();
         totals.sort_by(f32::total_cmp);
         let pick = |share: f32, least: usize| {
             (totals.len() >= least).then(|| {
@@ -472,6 +475,36 @@ impl Frames {
             })
         };
         (pick(0.01, 100), pick(0.001, 1000))
+    }
+
+    /// The same over the whole run, loading included.
+    pub fn lows(&self) -> (Option<f32>, Option<f32>) {
+        self.lows_after(0.0)
+    }
+
+    /// Where in the run's record the settling time ends. Frames are pushed in
+    /// order, so one walk from the front finds it.
+    fn settled_from(&self, skip_secs: f64) -> usize {
+        if skip_secs <= 0.0 {
+            return 0;
+        }
+        // The ring may no longer hold the early frames; then everything it
+        // holds is past the settling time anyway.
+        let first = self.ring.front().map_or(0, |frame| frame.index);
+        let oldest_at = self.ring.front().map_or(0.0, |frame| frame.at);
+        if oldest_at >= skip_secs {
+            return 0;
+        }
+        let past = self.ring.iter().position(|frame| frame.at >= skip_secs).unwrap_or(self.ring.len());
+        // Positions in the ring and in the run's record differ by how many
+        // frames the ring has already forgotten.
+        (first as usize + past).saturating_sub(first as usize).min(self.all_totals.len())
+    }
+
+    /// The spikes of this run that happened after the settling time, oldest
+    /// first: what a panel should be pointing at while somebody plays.
+    pub fn spikes_after(&self, skip_secs: f64) -> impl Iterator<Item = &Saved> {
+        self.saved.iter().filter(move |saved| saved.frame.at >= skip_secs)
     }
 
     /// The display step: the platform's answer when there is one, otherwise
@@ -558,6 +591,9 @@ pub struct Spike {
     /// enough to explain the frame: then the instrument says it does not know
     /// rather than naming the likeliest-looking one.
     pub culprit: Option<(String, f32)>,
+    /// When the time went to a frame we were waiting for rather than to this
+    /// one, which frame that was. The stage named above is that frame's.
+    pub culprit_frame: Option<u64>,
     /// What the frame was doing.
     pub events: Vec<Event>,
     /// What the frames on either side were doing, oldest first.
@@ -701,7 +737,8 @@ pub struct Verdict {
     pub pacing: Pacing,
     /// The usual frame of the ring, milliseconds.
     pub usual_ms: f32,
-    /// The worst one per cent of frames, milliseconds: players' `1% low`.
+    /// The worst one per cent of frames after the settling time,
+    /// milliseconds: players' `1% low`.
     pub low_1: Option<f32>,
     /// The worst one per mille, milliseconds: players' `0.1% low`.
     pub low_01: Option<f32>,
@@ -745,6 +782,12 @@ pub struct Rules {
     /// A heartbeat this late, or a thread clock this far below the frame time
     /// nothing accounts for, is what names where the lost time went.
     pub starved_share: f32,
+    /// Seconds at the start of a run that are left out of the worst one per
+    /// cent and out of what the panel shows. Loading a scene honestly takes
+    /// seconds, and one such frame makes `0.1 % low` read 2000 ms -- true of
+    /// the run and useless as an answer to "how is it playing". Nothing is
+    /// hidden: the spikes are all still in the report.
+    pub settle_secs: f64,
 }
 
 impl Default for Rules {
@@ -759,6 +802,7 @@ impl Default for Rules {
             uneven_percent: 5.0,
             idle_share: 0.5,
             starved_share: 0.5,
+            settle_secs: 5.0,
         }
     }
 }
@@ -838,6 +882,7 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
                 grown(frame.marks.iter().map(|(name, value)| (name.clone(), *value - usual_mark(name))).collect());
             // A stage the game timed itself is the better answer: "bake
             // chunks" says what to do, "main" only says where to look.
+            let mut waited_for = None;
             let mut culprit = match (stage, mark) {
                 (Some(stage), Some(mark)) if mark.1 >= stage.1 * 0.8 => Some(mark),
                 (stage, mark) => stage.or(mark),
@@ -857,7 +902,8 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 && took > 0.0
             {
-                culprit = Some((format!("{what} of frame {}, which we waited for", before.index), took));
+                culprit = Some((what.to_string(), took));
+                waited_for = Some(before.index);
             }
             Spike {
                 index: frame.index,
@@ -867,6 +913,7 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
                 blame: blame(frame, rules),
                 unmeasured_ms: frame.unmeasured(),
                 culprit,
+                culprit_frame: waited_for,
                 events: frame.events.clone(),
                 stages: frame.stages,
                 outside: frame.outside,
@@ -916,7 +963,7 @@ pub fn judge(frames: &Frames, rules: &Rules) -> Verdict {
         (frames.step_changes, frames.step_pairs)
     };
     let share = if pairs == 0 { 0.0 } else { changes as f32 * 100.0 / pairs as f32 };
-    let (low_1, low_01) = frames.lows();
+    let (low_1, low_01) = frames.lows_after(rules.settle_secs);
     Verdict {
         spikes,
         spikes_seen: seen,

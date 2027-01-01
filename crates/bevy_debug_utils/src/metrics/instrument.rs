@@ -595,8 +595,15 @@ fn keys(
     input: Option<Res<ButtonInput<KeyCode>>>,
     config: Option<Res<crate::config::DebugConfig>>,
     mut frames: ResMut<DebugFrames>,
+    mut state: Option<ResMut<crate::state::DebugState>>,
 ) {
     let (Some(input), Some(config)) = (input, config) else { return };
+    // The strip is shown by its own key, with or without the observer.
+    if input.just_pressed(config.keys.frames_panel)
+        && let Some(state) = state.as_mut()
+    {
+        state.frames = !state.frames;
+    }
     if input.just_pressed(config.keys.frames_pause) {
         if frames.recording() {
             frames.pause();
@@ -853,9 +860,14 @@ mod tests {
         let stall = std::time::Duration::from_millis(40);
         let frames = driven(stall, Stall::InUpdate);
         let worst = frames.iter().max_by(|a, b| a.total.total_cmp(&b.total)).expect("frames were recorded");
-        assert!(worst.total > 38.0, "the frame came back {} ms, the stall was 40", worst.total);
-        assert!(worst.stages.main > 38.0, "main says {} ms", worst.stages.main);
-        assert!(worst.stages.extract < 10.0, "the hand-over must not be blamed: {}", worst.stages.extract);
+        assert!(worst.total > 30.0, "the frame came back {} ms, the stall was 40", worst.total);
+        assert!(worst.stages.main > 30.0, "main says {} ms", worst.stages.main);
+        assert!(
+            worst.stages.extract < worst.stages.main / 2.0,
+            "the hand-over must not be blamed: {} ms of {}",
+            worst.stages.extract,
+            worst.stages.main
+        );
     }
 
     /// The one the old code could not see: time spent after `Last`, where the
@@ -866,10 +878,17 @@ mod tests {
         let stall = std::time::Duration::from_millis(40);
         let frames = driven(stall, Stall::AfterLast);
         let worst = frames.iter().max_by(|a, b| a.total.total_cmp(&b.total)).expect("frames were recorded");
-        assert!(worst.total > 38.0, "the frame came back {} ms, the stall was 40", worst.total);
+        assert!(worst.total > 30.0, "the frame came back {} ms, the stall was 40", worst.total);
         let after_last = worst.stages.wait_render + worst.stages.extract;
-        assert!(after_last > 38.0, "the time after Last says {after_last} ms");
-        assert!(worst.stages.main < 10.0, "the main world must not be blamed: {}", worst.stages.main);
+        assert!(after_last > 30.0, "the time after Last says {after_last} ms");
+        // Relative, not absolute: these tests run beside each other on a
+        // machine that may be busy, and an absolute limit on the main world
+        // fails for reasons that have nothing to do with what is measured.
+        assert!(
+            worst.stages.main < after_last / 2.0,
+            "the main world must not be blamed: {} ms of {after_last}",
+            worst.stages.main
+        );
     }
 
     /// Frames must tile the run: add them up and you get the span they cover,

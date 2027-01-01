@@ -6,15 +6,21 @@
 //! runs without a window all the same, so it fits in the acceptance script.
 //!
 //! ```sh
-//! cargo run --example stall
+//! cargo run --example stall                 # the check, exit code 0 or 1
+//! cargo run --example stall -- --shots dir  # three pictures of the panel
 //! ```
+//!
+//! The pictures are taken of the same planted stalls, so what they show is a
+//! real measurement and not a drawing of one.
 //!
 //! Exit code 0 when every planted stall was found and correctly named, 1 when
 //! one was missed or misnamed.
 
 mod common;
 
+use bevy::image::Image;
 use bevy::prelude::*;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy_debug_utils::metrics::{DebugFrames, Lang};
 use bevy_debug_utils::prelude::*;
@@ -25,9 +31,20 @@ const STALL: std::time::Duration = std::time::Duration::from_millis(40);
 const IN_PREPARE: u32 = 30;
 const IN_RENDER: u32 = 60;
 /// How many frames the run lasts.
-const FRAMES: u32 = 90;
+const FRAMES: u32 = 100;
+/// A 4K-class window, so the strip is judged at the size it will be seen at.
+const SHOT_SIZE: UVec2 = UVec2::new(3200, 1800);
+
+/// Where the pictures go, when they are asked for.
+#[derive(Resource)]
+struct Shots {
+    dir: std::path::PathBuf,
+    target: Handle<Image>,
+    taken: usize,
+}
 
 fn main() -> AppExit {
+    let shots = std::env::args().skip_while(|a| a != "--shots").nth(1).map(std::path::PathBuf::from);
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -41,6 +58,12 @@ fn main() -> AppExit {
     app.add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(std::time::Duration::ZERO));
     app.add_plugins(DebugUtilsPlugin::default());
     app.add_systems(Startup, setup);
+    if let Some(dir) = shots {
+        std::fs::create_dir_all(&dir).expect("cannot make the pictures folder");
+        app.insert_resource(Shots { dir, target: Handle::default(), taken: 0 });
+        app.add_systems(Startup, for_shots.after(setup));
+        app.add_systems(Last, shoot.before(judge));
+    }
     app.add_systems(Last, judge);
     if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
         render_app.add_systems(
@@ -72,6 +95,94 @@ fn setup(
     ));
     common::sun(&mut commands);
     common::ground(&mut commands, &mut meshes, &mut materials, 40.0);
+}
+
+/// Sets the example up the way a player would see it: a large window, the
+/// panel in Russian, the strip on and nothing else, and a display to judge
+/// the picture against -- a game on a real screen has one, a run without a
+/// window does not.
+fn for_shots(
+    mut shots: ResMut<Shots>,
+    mut images: ResMut<Assets<Image>>,
+    mut cameras: Query<&mut bevy::camera::RenderTarget>,
+    mut config: ResMut<bevy_debug_utils::config::DebugConfig>,
+    mut state: ResMut<bevy_debug_utils::state::DebugState>,
+    mut frames: ResMut<DebugFrames>,
+) {
+    let image = images.add(Image::new_target_texture(
+        SHOT_SIZE.x,
+        SHOT_SIZE.y,
+        bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+        None,
+    ));
+    for mut target in &mut cameras {
+        *target = bevy::camera::RenderTarget::Image(image.clone().into());
+    }
+    shots.target = image;
+    config.view.language = "ru".into();
+    // The font Bevy ships has Latin and nothing else, so a Russian panel needs
+    // one that has Cyrillic. Any game that speaks another alphabet does this.
+    for path in ["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"]
+    {
+        if std::path::Path::new(path).exists() {
+            config.view.font = path.into();
+            break;
+        }
+    }
+    frames.speak(Lang::Ru);
+    frames.set_display_hz(Some(120.0));
+    let _ = &mut state;
+}
+
+/// Takes the three pictures: the strip while the game runs, the strip stopped
+/// with the keys standing on the spike, and a row whose frames reached the
+/// screen late.
+#[allow(clippy::too_many_arguments)]
+fn shoot(
+    mut commands: Commands,
+    mut state: ResMut<bevy_debug_utils::state::DebugState>,
+    count: Res<bevy::diagnostic::FrameCount>,
+    mut shots: ResMut<Shots>,
+    mut frames: ResMut<DebugFrames>,
+    mut cursor: ResMut<bevy_debug_utils::frames_panel::Cursor>,
+) {
+    let at = count.0;
+    // The picture is of an ordinary game: the strip on, the observer off.
+    (state.frames, state.on) = (true, false);
+    let (first, second, third) = (IN_RENDER + 12, IN_RENDER + 16, IN_RENDER + 24);
+    if at == first {
+        take(&mut commands, &mut shots, "panel-playing");
+    }
+    if at == second - 2 {
+        // Stop on the spike and stand on it, as the keys would.
+        frames.pause();
+        cursor.0 = Some(u64::from(IN_RENDER));
+    }
+    if at == second {
+        take(&mut commands, &mut shots, "panel-stopped-on-spike");
+    }
+    if at == third - 2 {
+        frames.resume();
+        // Every other frame reaching the screen a step late: the fault the eye
+        // sees when no frame is slow. Told to the instrument the way a game
+        // would tell it, frame by frame.
+        let ring: Vec<(u64, f64)> = frames.frames().frames().iter().map(|frame| (frame.index, frame.at)).collect();
+        let mut shown = ring.first().map_or(0.0, |(_, at)| *at);
+        for (k, (index, _)) in ring.iter().enumerate() {
+            shown += if k.is_multiple_of(2) { 1.0 / 120.0 } else { 2.0 / 120.0 };
+            frames.presented(*index, shown);
+        }
+    }
+    if at == third {
+        take(&mut commands, &mut shots, "panel-late-frames");
+    }
+}
+
+fn take(commands: &mut Commands, shots: &mut Shots, name: &str) {
+    let path = shots.dir.join(format!("{name}.png"));
+    println!("снимок {}", path.display());
+    shots.taken += 1;
+    commands.spawn(Screenshot::image(shots.target.clone())).observe(save_to_disk(path));
 }
 
 fn stall_in_prepare(count: Res<bevy::diagnostic::FrameCount>) {
