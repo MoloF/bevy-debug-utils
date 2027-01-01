@@ -10,19 +10,6 @@ Everything below, on Bevy 0.20.1, and with it wgpu 30. The three traps in Bevy's
 own code are all still there, so the workarounds stay; `docs/how-it-works.md`
 says where each one now lives.
 
-### Changed
-
-- `bevy` 0.19.0 -> 0.20.1, `wgpu` 29 -> 30.
-- `metrics::gpu::request_timestamps()` no longer demands any feature. It asks
-  for the full-functionality priority instead, under which Bevy enables whatever
-  the adapter offers. Demanding one it lacks stops the device being created and
-  the game with it — and since wgpu 30 Metal gates `TIMESTAMP_QUERY` and
-  `TIMESTAMP_QUERY_INSIDE_ENCODERS` separately, so an adapter may well have one
-  without the other. Timing needs both: Bevy's recorder returns `None` for every
-  span without the second.
-
-## [Unreleased]
-
 ### Added
 
 - **The frame instrument.** Every frame kept whole, stage by stage, with what
@@ -56,6 +43,18 @@ says where each one now lives.
   what an ISO keyboard sends from the place left of `1`.
 - Three keys are new: `T` for the strip of frames, `Y` to stop it, `R` to write
   its report. `L` and `O` were already the legend and solo.
+
+- `bevy` 0.19.0 -> 0.20.1, `wgpu` 29 -> 30.
+- `metrics::gpu::request_timestamps()` no longer demands any feature. It asks
+  for the full-functionality priority instead, under which Bevy enables whatever
+  the adapter offers. Demanding one it lacks stops the device being created and
+  the game with it — and since wgpu 30 Metal gates `TIMESTAMP_QUERY` and
+  `TIMESTAMP_QUERY_INSIDE_ENCODERS` separately, so an adapter may well have one
+  without the other. Timing needs both: Bevy's recorder returns `None` for every
+  span without the second.
+
+
+## [0.1.0] — Bevy 0.19
 
 ### Added
 
