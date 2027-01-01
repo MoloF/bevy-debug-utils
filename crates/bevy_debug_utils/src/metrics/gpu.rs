@@ -51,6 +51,7 @@ use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
 use bevy::render::render_resource::WgpuFeatures;
 use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
+use bevy::render::settings::WgpuSettingsPriority;
 use bevy::render::settings::{RenderCreation, WgpuSettings};
 use bevy_debug_utils_core::{Environment, Group, track};
 
@@ -62,22 +63,34 @@ const RENDER_PREFIX: &str = "render/";
 const GPU_SUFFIX: &str = "/elapsed_gpu";
 
 /// What to tell a game whose adapter cannot time GPU work at all.
-const NO_TIMESTAMPS: &str = "gpu pass times are unknown: this adapter has no TIMESTAMP_QUERY. Bevy enables it wherever the adapter offers it; if your game narrows WgpuSettingsPriority, pass bevy_debug_utils::metrics::gpu::request_timestamps() to RenderPlugin.";
+const NO_TIMESTAMPS: &str = "gpu pass times are unknown: this adapter gives no TIMESTAMP_QUERY, or no TIMESTAMP_QUERY_INSIDE_ENCODERS, and Bevy times nothing without both. Bevy enables whatever the adapter offers under the default priority; if your game narrows WgpuSettingsPriority, pass bevy_debug_utils::metrics::gpu::request_timestamps() to RenderPlugin to get it back. Neither the tool nor you should demand the features outright: a required feature the adapter lacks stops the device being created at all.";
 
-/// Wgpu settings that ask for GPU timing explicitly.
+/// Wgpu settings for a game that wants GPU timing back.
 ///
 /// Usually unnecessary: under the default priority Bevy already enables every
 /// feature the adapter offers. Use it when the game narrows the priority and
 /// still wants pass times.
 ///
-/// It deliberately does **not** ask for `TIMESTAMP_QUERY_INSIDE_PASSES`.
-/// Required features that the adapter lacks make device creation fail, and on
-/// many Apple GPUs that one is missing -- a debug tool must never be the
-/// reason a game refuses to start.
+/// It **requires nothing**. It asks for the full-functionality priority, under
+/// which Bevy enables every feature the adapter offers, timestamps among them.
+///
+/// Demanding a feature is not an option here. A required feature the adapter
+/// lacks makes device creation fail (`bevy_render/src/renderer/mod.rs`, the
+/// `unwrap` on `request_device`), and a debug tool must never be the reason a
+/// game refuses to start. `TIMESTAMP_QUERY_INSIDE_PASSES` is missing on many
+/// Apple GPUs.
+///
+/// Nor would asking for `TIMESTAMP_QUERY` alone help: Bevy's recorder checks
+/// `supports_timestamps_inside_encoders` first and returns `None` for every
+/// span without it (`bevy_render/src/diagnostic/internal.rs`,
+/// `fn write_timestamp`). Timing needs **both**, and both are the adapter's to
+/// give.
+///
+/// A game that must keep a narrower priority and still wants pass times has to
+/// ask for `TIMESTAMP_QUERY | TIMESTAMP_QUERY_INSIDE_ENCODERS` itself, and only
+/// after reading them off its own adapter.
 pub fn request_timestamps() -> WgpuSettings {
-    let mut settings = WgpuSettings::default();
-    settings.features |= WgpuFeatures::TIMESTAMP_QUERY | WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS;
-    settings
+    WgpuSettings { priority: WgpuSettingsPriority::Functionality, ..default() }
 }
 
 /// What the adapter can actually time, decided once the device exists.
@@ -298,8 +311,13 @@ mod tests {
     #[test]
     fn the_helper_never_forces_the_capability_that_cannot_be_forced() {
         let asked = request_timestamps().features;
-        assert!(asked.contains(WgpuFeatures::TIMESTAMP_QUERY));
+        // Not one of the three is demanded: a required feature the adapter
+        // lacks stops the device being created, and the game with it. The
+        // priority is what asks for them, and it asks for whatever is there.
+        assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY));
         assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_PASSES));
+        assert!(!asked.contains(WgpuFeatures::TIMESTAMP_QUERY_INSIDE_ENCODERS));
+        assert!(matches!(request_timestamps().priority, WgpuSettingsPriority::Functionality));
     }
 
     #[test]

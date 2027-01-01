@@ -90,7 +90,7 @@ benches, not to `main.rs`. A game that put it there would not compile.
 | Bevy | crate | branch | state |
 |---|---|---|---|
 | 0.19 | 0.1.x | `bevy-0.19` | ready |
-| 0.20 | 0.2.x | `main` | **in progress** — do not take `main` expecting 0.20 yet |
+| 0.20 | 0.2.x | `bevy-0.20` | ready |
 
 The tool follows Bevy release for release: a crate that spans two Bevy versions
 breaks on the first difference in the render world, so there is a branch per

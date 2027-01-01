@@ -88,7 +88,8 @@ Bevy instruments its passes in two ways:
 When `INSIDE_PASSES` is missing, `DiagnosticsRecorder::write_timestamp`
 returns `None` and **the pass is skipped in silence**. On Metal the two are
 gated separately in wgpu-hal — `TIMESTAMP_QUERY` and `INSIDE_ENCODERS` on
-`STAGE_BOUNDARIES`, `INSIDE_PASSES` on `INSIDE_WGPU_PASSES` — and plenty of
+`STAGE_BOUNDARIES` in wgpu 29, `INSIDE_ENCODERS` moving to `ON_BLIT_ENCODER` in
+wgpu 30, `INSIDE_PASSES` on `INSIDE_WGPU_PASSES` — and plenty of
 Apple GPUs have the first and not the second.
 
 So on those machines:
