@@ -168,6 +168,8 @@ impl Default for Keys {
         // and the digits. Backquote is free in both, and unlike F3 it reaches
         // the window on every desktop: macOS gives F3 to Mission Control and
         // F4 to Spotlight, so a press there only makes the screen slide away.
+        // While the default stands, the key left of `1` is also read as
+        // `IntlBackslash`: that is what an ISO keyboard sends from that place.
         Self {
             toggle: KeyCode::Backquote,
             swap: KeyCode::Tab,
@@ -450,6 +452,7 @@ pub mod key_name {
         "RightBracket" => BracketRight, "Backslash" => Backslash,
         "Semicolon" => Semicolon, "Quote" => Quote, "Comma" => Comma,
         "Period" => Period, "Slash" => Slash, "Backquote" => Backquote,
+        "IntlBackslash" => IntlBackslash,
         "CapsLock" => CapsLock,
         "Numpad0" => Numpad0, "Numpad1" => Numpad1, "Numpad2" => Numpad2,
         "Numpad3" => Numpad3, "Numpad4" => Numpad4, "Numpad5" => Numpad5,
