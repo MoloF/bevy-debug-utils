@@ -6,6 +6,30 @@ follows Bevy release for release: see the version table in the README.
 
 ## [Unreleased]
 
+### Added
+
+- **The frame instrument.** Every frame kept whole, stage by stage, with what
+  it was doing, and three faults named apart: a **spike** far longer than its
+  neighbours, a **stutter** where frames reach the screen after a different
+  number of display steps, and time the game did not spend -- the machine late
+  handing out cores, or our own thread waiting for something nobody timed.
+  Neither of the last two is inferred from "no stage grew": one is measured by
+  a heartbeat thread, the other by the thread's own processor clock.
+  - A strip along the bottom of the window on its own key (`T`), working with
+    the observer off, because a second camera changes the frame you came to
+    look at. `Y` stops it, `←` `→` walk it, `R` writes the report.
+  - A report in three files: JSON for a script, Markdown for a person, and a
+    trace Perfetto opens. Written by key, at exit, and beside a soak report.
+    Every spike is kept whole for the whole run; when the store fills, the
+    worst are kept rather than the first.
+  - `DebugFrames::mark`, `::event` and `::restart` for a game's own stages,
+    events and "loading is over"; `::presented` for the moment a frame really
+    reached the screen, which turns pacing from an inference into a
+    measurement.
+  - The panel and the report speak the language `view.language` asks for;
+    field names, JSON and code stay English. `view.font` points at a font with
+    the letters that language needs -- the one Bevy ships has Latin only.
+
 ### Changed
 
 - The key that turns the observer on is now `` ` `` (backquote), not `F3`. On
@@ -13,6 +37,8 @@ follows Bevy release for release: see the version table in the README.
   away and the game looks frozen. Set `keys: (toggle: "F3")` to have it back.
   While the default stands, `IntlBackslash` counts as the same key: that is
   what an ISO keyboard sends from the place left of `1`.
+- Three keys are new: `T` for the strip of frames, `Y` to stop it, `R` to write
+  its report. `L` and `O` were already the legend and solo.
 
 ### Added
 

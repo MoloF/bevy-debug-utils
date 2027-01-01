@@ -119,6 +119,9 @@ game. Every key is set in `debug_utils.ron`.
 | `N` | bones of a skinned mesh: off, the selected object, everything |
 | `K` | where the player may walk |
 | `F` | metrics: times, memory, counts, what is growing |
+| `T` | the strip of frames: every frame stage by stage. Works with the observer **off** |
+| `Y` | stop the strip on what is on screen; `←` `→` walk it frame by frame |
+| `R` | write the frame report: JSON, Markdown and a Perfetto trace |
 | `Z` | show everything again |
 | `1`…`9` | hold the selected object at that level |
 | `0` | let it float again |
@@ -314,6 +317,92 @@ when it bites.
 commands.spawn((Mesh3d(handle), DebugGroup("tree".into())));   // group in the panel
 commands.spawn((Mesh3d(handle), DebugIgnore));                 // no verdict, no box
 ```
+
+## Frame instrument: spikes, stutter and who took the time
+
+Percentiles tell you that a run stutters. They never tell you *which* frame,
+*what* it was doing, or whether the picture stuttered at all — thirty frames a
+second look smooth when every frame takes one step of the screen, and two
+hundred look torn when they do not.
+
+Press **`T`** while you play. The observer stays off: a second camera changes
+the very frame you came to look at.
+
+![The strip while the game runs](docs/pictures/panel-playing.jpg)
+
+The strip is one column a frame: the main thread above the middle, the render
+thread below. They run at the same time, so they are never stacked into one
+bar — the frame's whole length is the white line over both. Two rules across
+the strip mark one display step and two.
+
+Three faults are named apart, and never guessed:
+
+- **Spike** (hitch): a frame far longer than its neighbours. Framed in red,
+  with the colours of its parts kept — filling it red would hide the one thing
+  worth looking at. The verdict names the stage that grew most and by how many
+  milliseconds, and what the frame was doing.
+- **Stutter** (frame pacing): frames that reach the screen after a different
+  number of display steps. Marked in the same yellow as the line that reports
+  them. With no window to ask, the step is unknown and pacing is **not judged
+  at all** rather than invented.
+- **Time the game did not spend**: either *the machine was late handing out
+  cores* — a heartbeat thread that sleeps a millisecond at a time woke that
+  late — or *our own thread waited* for something nobody timed, which its own
+  processor clock shows. With neither reading the verdict is "unknown, not
+  measured, N ms".
+
+Press **`Y`** to stop on what you just saw and **`←` `→`** to walk the ring
+frame by frame; the line under the strip reads out the frame you stand on.
+
+![Stopped on a spike, the keys standing on it](docs/pictures/panel-stopped-on-spike.jpg)
+
+A game that can ask the system when a frame really reached the screen says so,
+and then pacing is measured rather than inferred:
+
+```rust
+// whenever the platform tells you a frame was presented
+frames.presented(frame_index, frames.now_secs());
+```
+
+![Frames that reached the screen a step late](docs/pictures/panel-late-frames.jpg)
+
+### Your own stages and events
+
+```rust
+use bevy_debug_utils::metrics::DebugFrames;
+
+fn my_system(mut frames: ResMut<DebugFrames>) {
+    frames.mark("terrain: bake chunks", ms);   // a stage of your own
+    frames.event("shader compiled: water");    // something that happened
+    frames.restart();                          // loading is over, start counting
+}
+```
+
+A stage you timed yourself wins over the engine stage that contains it:
+`terrain: bake chunks` says what to do, `main` only says where to look.
+
+### The report
+
+Written by the `R` key, when the game leaves, and alongside a soak report:
+`frames-<time>.json`, `.md` and `.trace.json`. The trace opens in Perfetto by
+dragging it in: one row per thread, one slice per stage. The Markdown holds a
+table of spikes — which frame, how long, how much too long, where the time
+went, what grew and by how much, what happened in that frame and in its
+neighbours, and what other programs were taking from the machine at that
+moment. That last column sits *beside* the spike and is never its cause.
+
+Every spike is kept whole for the whole run, never averaged away; when the
+store fills, the worst are kept rather than the first.
+
+### What it costs
+
+Measured, not asserted, by an example in this repository
+(`cargo run --example cost -- on|off`): interleaved runs of the same scene came
+back `p50 0.99 ms` with the instrument and `1.10 ms` without — the instrument
+ahead, which only means its cost is **below what this bench can tell apart**.
+Writing a report used to take 6.4 ms of the frame that asked for it, so the
+key hands that to a thread: 0.13 ms. Switched off in the settings, nothing of
+it is added to any schedule.
 
 ## Metrics, memory and leaks
 
