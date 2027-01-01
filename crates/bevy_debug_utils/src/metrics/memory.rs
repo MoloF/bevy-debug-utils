@@ -97,10 +97,10 @@ fn measure() -> Option<f64> {
     }
     #[cfg(target_os = "linux")]
     {
-        if let Ok(text) = std::fs::read_to_string("/proc/self/smaps_rollup") {
-            if let Some(kb) = proc_field(&text, "Pss:") {
-                return Some(kb / 1024.0);
-            }
+        if let Ok(text) = std::fs::read_to_string("/proc/self/smaps_rollup")
+            && let Some(kb) = proc_field(&text, "Pss:")
+        {
+            return Some(kb / 1024.0);
         }
         // VmRSS is in kilobytes already. statm would be in pages, and a page
         // is 4, 16 or 64 KB depending on the machine.
@@ -109,8 +109,13 @@ fn measure() -> Option<f64> {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // Without this a game that has no console of its own flashes one up
+        // for every reading, which is once a second.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = std::process::Command::new("tasklist")
             .args(["/FI", &format!("PID eq {}", std::process::id()), "/FO", "CSV", "/NH"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .ok()?;
         return tasklist_working_set(&String::from_utf8_lossy(&out.stdout));

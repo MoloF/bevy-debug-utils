@@ -42,3 +42,17 @@ jobs:
       - run: cargo check -p bevy_debug_utils --no-default-features --features overlays
       - run: cargo check -p bevy_debug_utils --no-default-features --features metrics
       - run: cargo check -p bevy_debug_utils --features all
+
+  # A few lines differ per system -- reading the process's memory, mostly -- and
+  # code behind a `cfg` is only seen where it is compiled.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p bevy_debug_utils --all-targets -- -D warnings
+      - run: cargo test -p bevy_debug_utils_core
+      - run: cargo test -p bevy_debug_utils --lib metrics
