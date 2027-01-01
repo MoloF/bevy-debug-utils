@@ -35,6 +35,7 @@
 
 pub mod counts;
 pub mod frame;
+pub mod instrument;
 pub mod gpu;
 pub mod memory;
 pub mod soak;
@@ -51,6 +52,7 @@ use bevy_debug_utils_core::{
     Environment, Group, Leak, MetricSummary, MetricsSettings, Report, Track, VERSION, scan, track,
 };
 
+pub use instrument::{DebugFrames, write_frames_report};
 pub use soak::{DebugSoak, write_report};
 pub use watchdog::DebugWatchdog;
 
@@ -127,6 +129,7 @@ impl Plugin for MetricsPlugin {
             ),
         );
         frame::build(app);
+        instrument::build(app);
         watchdog::build(app);
     }
 

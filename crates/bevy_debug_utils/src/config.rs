@@ -151,6 +151,12 @@ pub struct Keys {
     /// The metrics panel: times, memory, counts, what is growing.
     #[serde(with = "key_name")]
     pub metrics: KeyCode,
+    /// Stop and start the frame instrument's recording, to look at a spike.
+    #[serde(with = "key_name")]
+    pub frames_pause: KeyCode,
+    /// Write the frame report: JSON, Markdown and a trace.
+    #[serde(with = "key_name")]
+    pub frames_report: KeyCode,
     /// Fly faster while held.
     #[serde(with = "key_name")]
     pub fast: KeyCode,
@@ -188,6 +194,8 @@ impl Default for Keys {
             skeleton: KeyCode::KeyN,
             zones: KeyCode::KeyK,
             metrics: KeyCode::KeyF,
+            frames_pause: KeyCode::KeyL,
+            frames_report: KeyCode::KeyO,
             fast: KeyCode::ShiftLeft,
             down: KeyCode::KeyQ,
             up: KeyCode::KeyE,
