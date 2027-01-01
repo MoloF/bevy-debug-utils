@@ -354,6 +354,98 @@ probe on, which is simply noise at this scale and worth saying so.
 Measure it on your own game rather than trusting this table: the numbers depend
 on how many components it registers and how many assets it holds.
 
+## The frame instrument
+
+Percentiles answer "how fast". The frame instrument answers "which frame, and
+what was it doing" -- the question a stutter actually poses. It keeps the last
+frames whole, every stage and every event that landed in them, and names three
+faults apart.
+
+### What is measured, and where
+
+| Stage | Thread | What it is |
+|---|---|---|
+| `main` | main | the main world's schedules, `First` to `Last` |
+| `wait for render` | main | waiting for the render world to take the previous frame |
+| `extract` | main | handing this frame over, once it is free |
+| `prepare` | render | everything before drawing, **less** the wait for the screen |
+| `render` | render | recording and submitting the draw |
+| `present` | render | waiting for the screen's next texture, and presenting |
+| `gpu` | device | what the device reported, where it can be asked |
+
+Two notes that cost a day to learn and a line to write down:
+
+- **A frame is not whole at its own `Last`.** Everything after it -- the
+  hand-over, the wait for the renderer, the wait for the screen -- happens
+  later, so the length is measured from one `First` to the next. Measured the
+  other way, a frame held up by the renderer is written down as a *short* one,
+  which is exactly the frame people go looking for.
+- **The wait for the screen lives inside `PrepareViews`,** because that is
+  where `prepare_windows` asks the swapchain for its next texture and blocks
+  there under vsync. Left inside `prepare`, a frame that waited for the screen
+  would be reported as preparation that grew. It is bracketed out and counted
+  as waiting.
+
+The render world runs a frame behind, so its times carry the number of the
+frame they drew and are attached to *that* frame. Without the number they
+would land on the neighbour, and the verdict would blame the wrong frame.
+
+### Where the lost time went
+
+Never inferred from "no stage grew" -- an unmeasured stage, a lock, a disk read
+and a slow device all look the same from the outside. Two separate
+measurements:
+
+- a **heartbeat** thread sleeps a millisecond at a time and records how late it
+  woke. Late means the machine was not handing out cores: *"the machine was
+  late handing out cores"*.
+- the thread's **own processor clock**, through `rustix` (a safe wrapper; this
+  crate forbids `unsafe`). A thread that was handed a core and hardly used it
+  was waiting for something nobody timed: *"our thread waited"*.
+
+Both ends of a clock are read in exclusive systems, because Bevy may run an
+ordinary system on any worker thread and two threads' clocks subtracted from
+each other produce nonsense -- a real run came back with **-248 ms** of
+processor time for a 10 ms frame before this was fixed. A negative span is
+thrown away rather than reported.
+
+### Pacing
+
+Steps are counted as a ceiling, not a rounding: a frame longer than a step
+occupies the next one too. The display's step comes from the monitor the window
+is actually on, re-read once a second so moving the window is noticed. **With
+no window to ask, pacing is not judged at all** -- a run that sets its own pace
+is not a stutter, and saying otherwise is an invention. A game that can ask the
+system when a frame reached the screen calls `DebugFrames::presented`, and then
+pacing is measured from those moments rather than from frame lengths; the
+report says which of the two it used.
+
+Only verified in a window: the monitor's name and rate, that they follow a
+window dragged to another screen, and that the wait for the screen lands in
+`present`. A run without a window has none of those to check.
+
+### Cost
+
+| State | Cost |
+|---|---|
+| `frames: false` | No resource, no system. |
+| On | Below what a bench can tell apart. |
+| Writing a report by key | 0.13 ms of the frame; the writing itself is on another thread. |
+
+Measured by `cargo run --example cost -- on|off [frames] [heavy]`, interleaved,
+on one scene with 400 entities and one with 4000 and thirty stages a frame:
+
+| | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| instrument on | 0.99 | 1.11 | 1.18 ms |
+| instrument off | 1.10 | 1.26 | 1.35 ms |
+
+The instrument came out *ahead*, which means only that its cost is under the
+noise of the machine -- not that it makes anything faster. Writing a report
+used to take 6.4 ms of the frame that asked for it, and 14.6 on a busy machine;
+that is why the key hands it to a thread. Run it on your own game rather than
+trusting this table.
+
 ## Settings
 
 All of it is `.ron`, with `deny_unknown_fields` — a typo is an error naming the
