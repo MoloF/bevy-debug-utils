@@ -258,6 +258,10 @@ pub struct Frames {
     kept: usize,
     display_ms: Option<f32>,
     all_totals: Vec<f32>,
+    /// When each of those frames happened, seconds. Four more bytes a frame,
+    /// and without them the run's record cannot be cut at the settling time
+    /// once the ring has forgotten its beginning.
+    all_at: Vec<f32>,
     saved: Vec<Saved>,
     dropped: usize,
     rules: Rules,
@@ -285,6 +289,7 @@ impl Frames {
             kept: kept.max(1),
             display_ms: None,
             all_totals: Vec::new(),
+            all_at: Vec::new(),
             saved: Vec::new(),
             dropped: 0,
             rules: Rules::default(),
@@ -336,6 +341,7 @@ impl Frames {
     /// lengths, spikes and display steps does not.
     pub fn push(&mut self, frame: Frame) {
         self.all_totals.push(frame.total);
+        self.all_at.push(frame.at as f32);
         let (display_ms, _) = self.display_ms();
         if let Some(last) = self.ring.back()
             && display_ms > 0.0
@@ -444,6 +450,7 @@ impl Frames {
     pub fn clear(&mut self) {
         self.ring.clear();
         self.all_totals.clear();
+        self.all_at.clear();
         self.saved.clear();
         self.dropped = 0;
         self.step_changes = 0;
@@ -489,22 +496,17 @@ impl Frames {
     }
 
     /// Where in the run's record the settling time ends. Frames are pushed in
-    /// order, so one walk from the front finds it.
+    /// order, so the times are sorted and the cut is found by halving.
+    ///
+    /// This has to come from the run's own record and not from the ring: by
+    /// the time anybody asks, the ring has long forgotten the loading it is
+    /// meant to cut off, and an answer read from the ring would quietly keep
+    /// every loading frame in the worst one per cent.
     fn settled_from(&self, skip_secs: f64) -> usize {
         if skip_secs <= 0.0 {
             return 0;
         }
-        // The ring may no longer hold the early frames; then everything it
-        // holds is past the settling time anyway.
-        let first = self.ring.front().map_or(0, |frame| frame.index);
-        let oldest_at = self.ring.front().map_or(0.0, |frame| frame.at);
-        if oldest_at >= skip_secs {
-            return 0;
-        }
-        let past = self.ring.iter().position(|frame| frame.at >= skip_secs).unwrap_or(self.ring.len());
-        // Positions in the ring and in the run's record differ by how many
-        // frames the ring has already forgotten.
-        (first as usize + past).saturating_sub(first as usize).min(self.all_totals.len())
+        self.all_at.partition_point(|at| f64::from(*at) < skip_secs)
     }
 
     /// The spikes of this run that happened after the settling time, oldest
@@ -1678,6 +1680,28 @@ mod tests {
             verdict.pacing.same_work,
             verdict.pacing.count
         );
+    }
+
+    /// The run's record outlives the ring, and so must the cut that keeps
+    /// loading out of the worst one per cent: by the time anybody asks, the
+    /// ring holds only the last few seconds.
+    #[test]
+    fn loading_stays_out_of_the_lows_long_after_the_ring_forgot_it() {
+        let mut frames = Frames::with_capacity(60);
+        frames.set_display_ms(Some(STEP_120));
+        let mut at = 0.0;
+        for index in 0..25u64 {
+            at += 0.08;
+            frames.push(Frame { index, at, total: 80.0, ..Default::default() });
+        }
+        for index in 25..1525u64 {
+            at += f64::from(STEP_120) / 1000.0;
+            frames.push(Frame { index, at, total: STEP_120, ..Default::default() });
+        }
+        let low_1 = frames.lows_after(2.5).0.expect("enough frames to judge");
+        assert!(low_1 < 20.0, "loading crept into the worst one per cent: {low_1} ms");
+        let with_loading = frames.lows_after(0.0).0.expect("enough frames");
+        assert!(with_loading > 50.0, "the loading frames are still in the record: {with_loading} ms");
     }
 
     /// Loading fills the spike store; the stutter people chase comes later.
