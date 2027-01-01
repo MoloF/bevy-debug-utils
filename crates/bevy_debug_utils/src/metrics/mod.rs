@@ -35,8 +35,8 @@
 
 pub mod counts;
 pub mod frame;
-pub mod instrument;
 pub mod gpu;
+pub mod instrument;
 pub mod memory;
 pub mod soak;
 pub mod watchdog;
@@ -52,6 +52,9 @@ use bevy_debug_utils_core::{
     Environment, Group, Leak, MetricSummary, MetricsSettings, Report, Track, VERSION, scan, track,
 };
 
+pub use bevy_debug_utils_core::frames::{
+    Blame, Event as FrameEvent, Frame, Frames, Lang, Pacing, Spike, Stages, Verdict,
+};
 pub use instrument::{DebugFrames, write_frames_report};
 pub use soak::{DebugSoak, write_report};
 pub use watchdog::DebugWatchdog;
