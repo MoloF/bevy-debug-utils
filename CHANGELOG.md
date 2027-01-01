@@ -6,9 +6,15 @@ follows Bevy release for release: see the version table in the README.
 
 ## [Unreleased]
 
+### Changed
+
+- The key that turns the observer on is now `` ` `` (backquote), not `F3`. On
+  macOS the window never sees `F3`: Mission Control takes it, the desktop slides
+  away and the game looks frozen. Set `keys: (toggle: "F3")` to have it back.
+
 ### Added
 
-- **Two real views, one verdict.** F3 parks the game's camera where it stands.
+- **Two real views, one verdict.** `` ` `` parks the game's camera where it stands.
   It keeps rendering, at the full size of the window, into an image shown in the
   corner; a second camera draws the window and you fly it with the mouse, WASD,
   Q and E, the wheel for speed. The two frames swap with one key.

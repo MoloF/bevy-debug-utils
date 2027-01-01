@@ -6,7 +6,8 @@
 // "F1".."F12", "Tab", "Space", "Escape", "Left".."Down", "LeftShift", and so on.
 (
     keys: (
-        toggle: "F3",       // the only key read while the tool is off
+        toggle: "Backquote", // the only key read while the tool is off; "F3" is
+                             // eaten by Mission Control on macOS
         swap: "Tab",
         tint: "C",
         bounds: "B",

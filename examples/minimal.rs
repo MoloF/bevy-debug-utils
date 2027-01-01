@@ -4,7 +4,7 @@
 //! cargo run --example minimal
 //! ```
 //!
-//! Press F3, fly away with the mouse and WASD, and watch the cube's box change
+//! Press ` (backquote), fly away with the mouse and WASD, and watch the cube's box change
 //! colour as it leaves the parked eye's frame.
 
 mod common;

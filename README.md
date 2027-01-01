@@ -80,7 +80,7 @@ cargo run --features debug     # with the tool
 cargo run                      # the build you ship: not a line of it is linked
 ```
 
-Press **F3**.
+Press **`` ` ``** (backquote, the key above Tab).
 
 That is the whole installation. Everything else is optional.
 
@@ -98,12 +98,12 @@ release instead and the difference is kept in one file.
 
 ## Keys
 
-Only **F3** is read while the tool is off, so no key of ours can clash with your
+Only **`` ` ``** is read while the tool is off, so no key of ours can clash with your
 game. Every key is set in `debug_utils.ron`.
 
 | Key | What |
 |---|---|
-| `F3` | observer on and off |
+| `` ` `` | observer on and off (`F3` on macOS is Mission Control's, so it never reaches a window) |
 | `Tab` | swap the big picture and the inset |
 | `C` | tint: off, verdict, level, group |
 | `B` | boxes on and off |
@@ -152,7 +152,7 @@ common kinds of colour blindness and in a greyscale print. All seven are set in
 
 ```ron
 (
-    keys: (toggle: "F3", swap: "Tab", tint: "C"),
+    keys: (toggle: "Backquote", swap: "Tab", tint: "C"),
     colors: (
         drawn: (0.35, 0.70, 1.00),
         off_screen: (0.45, 0.25, 0.70),
