@@ -15,14 +15,17 @@
 //!   watches only frame times will swear everything is fine. Thirty frames a
 //!   second look smooth when every frame takes one step; two hundred look torn
 //!   when they do not.
-//! - **Starved thread**: a frame that lost its time to the machine rather
-//!   than to the game. This is *measured*, by a heartbeat that sleeps a
-//!   millisecond at a time and records how late it woke: when the scheduler
-//!   is late by as much as the frame lost, the machine took the time. It is
-//!   never inferred from "no stage grew" -- an unmeasured stage, a lock, a
-//!   disk read and a slow device all look the same from the outside, and
-//!   guessing between them is how an instrument sends someone after the wrong
-//!   bug. Without a heartbeat reading the verdict is "unknown, not measured".
+//! - **Time the game did not spend**, of which there are two kinds and the
+//!   instrument reports the one it measured, never the one it likes:
+//!   *the machine was late handing out cores* -- a heartbeat thread that
+//!   sleeps a millisecond at a time woke that late, so the scheduler was busy
+//!   elsewhere; or *our own thread waited* -- its own processor clock shows it
+//!   spent almost nothing on a core while the machine was handing them out, so
+//!   it sat on a lock, a read or something nobody timed. Neither is ever
+//!   inferred from "no stage grew": an unmeasured stage looks the same from
+//!   the outside, and guessing between them is how an instrument sends someone
+//!   after the wrong bug. With no reading the verdict is "unknown, not
+//!   measured".
 //!
 //! Every spike is kept whole for the whole run, never averaged away and never
 //! lost when the ring wraps: it is the one per cent of frames that ruins a
@@ -62,8 +65,11 @@ pub enum Lang {
 pub struct Stages {
     /// Main thread: the main world's schedules, `First` to `Last`.
     pub main: f32,
-    /// Main thread: handing the frame to the render world.
-    pub extract: f32,
+    /// Main thread: handing the frame to the render world, the wait for that
+    /// world to be ready for it included. This is where a frame held up by
+    /// the renderer or by the screen spends its time, seen from the main
+    /// thread.
+    pub handover: f32,
     /// Render thread: preparing and queueing the render commands.
     pub prepare: f32,
     /// Render thread: recording and submitting them.
@@ -82,7 +88,7 @@ impl Stages {
     pub fn named(&self) -> [(&'static str, f32); STAGES] {
         [
             ("main", self.main),
-            ("extract", self.extract),
+            ("handover", self.handover),
             ("prepare", self.prepare),
             ("render", self.render),
             ("present", self.present),
@@ -92,7 +98,7 @@ impl Stages {
 
     /// Work on the main thread.
     pub fn main_side(&self) -> f32 {
-        self.main + self.extract
+        self.main + self.handover
     }
 
     /// Work on the render thread, the wait for the screen included: from that
@@ -113,8 +119,25 @@ impl Stages {
 pub struct Outside {
     /// How late a one-millisecond heartbeat woke while this frame was made,
     /// milliseconds past its due time. Large means the machine was not giving
-    /// threads a core when they asked.
+    /// *any* thread a core when it asked -- which is close to, but not the
+    /// same as, our own thread being held up.
     pub scheduler_late: Option<f32>,
+    /// Processor time the main thread itself got this frame, milliseconds,
+    /// from its own clock.
+    pub main_cpu: Option<f32>,
+    /// The same for the render thread.
+    pub render_cpu: Option<f32>,
+}
+
+impl Outside {
+    /// Processor time both our threads got, when both were asked.
+    pub fn cpu(&self) -> Option<f32> {
+        match (self.main_cpu, self.render_cpu) {
+            (Some(main), Some(render)) => Some(main.max(render)),
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (None, None) => None,
+        }
+    }
 }
 
 /// Something that happened inside one frame and may explain its length.
@@ -390,9 +413,13 @@ pub enum Blame {
     WaitedForScreenOrGpu,
     /// The device itself took that long, and said so.
     WaitedForGpu,
-    /// Measured: the thread hardly ran on a processor at all, and no measured
-    /// wait explains it.
-    Starved,
+    /// Measured by the heartbeat: the machine was late handing out cores, so
+    /// the time went to the machine and not to the game.
+    MachineLate,
+    /// Measured by the thread's own clock: it spent almost nothing on a core
+    /// while the machine was handing them out, so it waited for something
+    /// nobody timed -- a lock, a read, a driver.
+    ThreadWaited,
     /// Time no stage accounts for, with no thread clock to say why.
     Unmeasured,
 }
@@ -409,8 +436,10 @@ impl Blame {
             (Blame::WaitedForScreenOrGpu, Lang::Ru) => "ждал экран или видеокарту, не различить",
             (Blame::WaitedForGpu, Lang::En) => "waited for the GPU",
             (Blame::WaitedForGpu, Lang::Ru) => "ждал видеокарту",
-            (Blame::Starved, Lang::En) => "thread got no core",
-            (Blame::Starved, Lang::Ru) => "поток не получил ядро",
+            (Blame::MachineLate, Lang::En) => "the machine was late handing out cores",
+            (Blame::MachineLate, Lang::Ru) => "машина опоздала раздать ядра",
+            (Blame::ThreadWaited, Lang::En) => "our thread waited for something nobody timed",
+            (Blame::ThreadWaited, Lang::Ru) => "наш поток ждал чего-то непомеренного",
             (Blame::Unmeasured, Lang::En) => "unknown, not measured",
             (Blame::Unmeasured, Lang::Ru) => "неизвестно, не измерено",
         }
@@ -578,8 +607,8 @@ pub struct Rules {
     pub uneven_percent: f32,
     /// A wait this large a share of the frame is what the frame was doing.
     pub idle_share: f32,
-    /// A heartbeat this late, as a share of the frame time nothing accounts
-    /// for, means the machine took the time rather than the game.
+    /// A heartbeat this late, or a thread clock this far below the frame time
+    /// nothing accounts for, is what names where the lost time went.
     pub starved_share: f32,
 }
 
@@ -618,11 +647,17 @@ pub fn blame(frame: &Frame, rules: &Rules) -> Blame {
     if frame.stages.accounted() >= total * rules.idle_share {
         return Blame::Counted;
     }
-    // Starvation only from a measurement: "no stage grew" looks the same for
-    // an unmeasured stage, a lock, a disk read and a slow device. The
-    // heartbeat is late exactly when the machine is not handing out cores.
-    match frame.outside.scheduler_late {
-        Some(late) if late >= frame.unmeasured() * rules.starved_share => Blame::Starved,
+    // Only from a measurement: "no stage grew" looks the same for an
+    // unmeasured stage, a lock, a disk read and a slow device.
+    let lost = frame.unmeasured();
+    if frame.outside.scheduler_late.is_some_and(|late| late >= lost * rules.starved_share) {
+        // The heartbeat woke that late, so the machine was busy elsewhere.
+        return Blame::MachineLate;
+    }
+    match frame.outside.cpu() {
+        // Our own clock: the thread was handed a core and barely used it, so
+        // it was waiting for something this instrument does not time.
+        Some(cpu) if cpu < lost * rules.starved_share => Blame::ThreadWaited,
         _ => Blame::Unmeasured,
     }
 }
@@ -766,6 +801,8 @@ pub fn to_json(frames: &Frames, verdict: &Verdict, lang: Lang) -> String {
                 ("steps", Json::Number(f64::from(frame.steps(verdict.pacing.display_ms)))),
                 ("stages", Json::object(stages)),
                 ("scheduler_late_ms", Json::maybe(frame.outside.scheduler_late.map(f64::from))),
+                ("main_cpu_ms", Json::maybe(frame.outside.main_cpu.map(f64::from))),
+                ("render_cpu_ms", Json::maybe(frame.outside.render_cpu.map(f64::from))),
                 (
                     "marks",
                     Json::object(
@@ -907,7 +944,7 @@ pub fn to_trace(frames: &Frames) -> String {
         // Two threads, two rows: piling them into one would draw a frame
         // longer than it was.
         let mut start = at_us;
-        for (name, value) in [("main", frame.stages.main), ("extract", frame.stages.extract)] {
+        for (name, value) in [("main", frame.stages.main), ("handover", frame.stages.handover)] {
             if value > 0.0 {
                 events.push(slice(name.to_string(), "main thread", start, value, 1.0, frame.index));
                 start += f64::from(value) * 1000.0;
@@ -963,13 +1000,13 @@ mod tests {
                 total,
                 stages: Stages {
                     main: ms * 0.4,
-                    extract: 0.3,
+                    handover: 0.3,
                     prepare: ms * 0.2,
                     render: ms * 0.2,
                     present: ms * 0.1,
                     gpu: ms * 0.3,
                 },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(ms * 0.9), render_cpu: Some(ms * 0.9) },
                 ..Default::default()
             });
         }
@@ -1040,18 +1077,18 @@ mod tests {
     /// unmeasured stage looks exactly like a thread that got no core.
     #[test]
     fn starvation_is_measured_not_guessed() {
-        let idle = Stages { main: 0.9, extract: 0.1, prepare: 0.4, render: 0.4, present: 0.3, gpu: 0.8 };
+        let idle = Stages { main: 0.9, handover: 0.1, prepare: 0.4, render: 0.4, present: 0.3, gpu: 0.8 };
         let measured = with_changed(&even(300, STEP_120), 200, |frame| {
             frame.total = 60.0;
             frame.stages = idle;
             // Сердцебиение опоздало почти на весь кадр: ядро не дали никому
-            frame.outside = Outside { scheduler_late: Some(52.0) };
+            frame.outside = Outside { scheduler_late: Some(52.0), main_cpu: Some(1.2), render_cpu: Some(1.0) };
         });
         let worst = &judge(&measured, &Rules::default()).spikes[0];
-        assert_eq!(worst.blame, Blame::Starved, "{worst:?}");
+        assert_eq!(worst.blame, Blame::MachineLate, "{worst:?}");
         assert!(worst.culprit.is_none(), "nothing grew, yet a culprit was named: {:?}", worst.culprit);
         assert!(worst.unmeasured_ms > 55.0, "unaccounted: {}", worst.unmeasured_ms);
-        assert!(worst.headline(Lang::En).contains("no core"), "{}", worst.headline(Lang::En));
+        assert!(worst.headline(Lang::En).contains("late handing out cores"), "{}", worst.headline(Lang::En));
 
         let unmeasured = with_changed(&even(300, STEP_120), 200, |frame| {
             frame.total = 60.0;
@@ -1063,22 +1100,39 @@ mod tests {
         assert!(worst.headline(Lang::Ru).contains("не измерено"), "{}", worst.headline(Lang::Ru));
     }
 
+    /// The machine was handing out cores on time and our thread still spent
+    /// almost nothing on one: it waited for something nobody timed. Calling
+    /// that "the machine was late" would send someone to the wrong place.
+    #[test]
+    fn a_thread_that_waited_is_not_called_a_late_machine() {
+        let idle = Stages { main: 0.9, handover: 0.1, prepare: 0.4, render: 0.4, present: 0.3, gpu: 0.8 };
+        let frames = with_changed(&even(300, STEP_120), 150, |frame| {
+            frame.total = 60.0;
+            frame.stages = idle;
+            // Сердцебиение просыпалось вовремя, а наш поток на ядре почти не был
+            frame.outside = Outside { scheduler_late: Some(0.2), main_cpu: Some(1.5), render_cpu: Some(1.0) };
+        });
+        let worst = &judge(&frames, &Rules::default()).spikes[0];
+        assert_eq!(worst.blame, Blame::ThreadWaited, "{worst:?}");
+        assert!(worst.headline(Lang::Ru).contains("непомеренного"), "{}", worst.headline(Lang::Ru));
+    }
+
     /// A slow device looks like waiting at the end of the pipe. Say so while
     /// the device is not timed; name it once it is.
     #[test]
     fn the_screen_and_the_device_are_not_told_apart_without_a_device_clock() {
-        let waiting = Stages { main: 1.0, extract: 0.1, prepare: 1.0, render: 1.0, present: 40.0, gpu: 0.0 };
+        let waiting = Stages { main: 1.0, handover: 0.1, prepare: 1.0, render: 1.0, present: 40.0, gpu: 0.0 };
         let frames = with_changed(&even(300, STEP_120), 201, |frame| {
             frame.total = 50.0;
             frame.stages = waiting;
-            frame.outside = Outside { scheduler_late: Some(0.1) };
+            frame.outside = Outside { scheduler_late: Some(0.1), main_cpu: Some(1.1), render_cpu: Some(2.0) };
         });
         assert_eq!(judge(&frames, &Rules::default()).spikes[0].blame, Blame::WaitedForScreenOrGpu);
 
         let frames = with_changed(&even(300, STEP_120), 201, |frame| {
             frame.total = 50.0;
             frame.stages = Stages { gpu: 44.0, ..waiting };
-            frame.outside = Outside { scheduler_late: Some(0.1) };
+            frame.outside = Outside { scheduler_late: Some(0.1), main_cpu: Some(1.1), render_cpu: Some(2.0) };
         });
         assert_eq!(judge(&frames, &Rules::default()).spikes[0].blame, Blame::WaitedForGpu);
     }
@@ -1099,7 +1153,7 @@ mod tests {
                 at,
                 total,
                 stages: Stages { main: total * 0.8, ..Default::default() },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(total * 0.8), render_cpu: Some(total * 0.4) },
                 ..Default::default()
             });
         }
@@ -1125,7 +1179,7 @@ mod tests {
                 at,
                 total,
                 stages: Stages { main: 4.0, ..Default::default() },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(4.0), render_cpu: Some(1.0) },
                 ..Default::default()
             });
         }
@@ -1149,7 +1203,7 @@ mod tests {
                 at,
                 total,
                 stages: Stages { main: 4.0, ..Default::default() },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(4.0), render_cpu: Some(1.0) },
                 ..Default::default()
             });
         }
@@ -1187,7 +1241,7 @@ mod tests {
                 at,
                 total,
                 stages: Stages { main: if index == 30 { 86.0 } else { 4.0 }, ..Default::default() },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(total * 0.9), render_cpu: Some(1.0) },
                 ..Default::default()
             });
         }
@@ -1210,7 +1264,7 @@ mod tests {
                 at,
                 total,
                 stages: Stages { main: total * 0.9, ..Default::default() },
-                outside: Outside { scheduler_late: Some(0.05) },
+                outside: Outside { scheduler_late: Some(0.05), main_cpu: Some(total * 0.9), render_cpu: Some(1.0) },
                 ..Default::default()
             });
         }

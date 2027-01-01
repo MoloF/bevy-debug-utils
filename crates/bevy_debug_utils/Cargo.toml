@@ -62,5 +62,10 @@ bevy_debug_utils_core = { path = "../bevy_debug_utils_core" }
 ron = "0.12"
 serde = { version = "1", features = ["derive"] }
 
+# The thread's own processor clock, safely: `forbid(unsafe_code)` holds, and
+# rustix is already in the tree under Bevy, so this adds nothing to build.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["time"] }
+
 [lints.rust]
 missing_docs = "warn"

@@ -132,6 +132,12 @@ impl DebugFrames {
         self.label = label.into();
     }
 
+    /// How often the screen refreshes, hertz, when the platform says. `None`
+    /// puts the instrument back to guessing the step from the frames.
+    pub fn set_display_hz(&mut self, hz: Option<f32>) {
+        self.ring.set_display_ms(hz.map(|hz| 1000.0 / hz));
+    }
+
     /// Which language the report and the panel speak.
     pub fn speak(&mut self, lang: Lang) {
         self.lang = lang;
@@ -169,14 +175,38 @@ pub fn write_frames_report(
     Ok(vec![json, markdown, trace])
 }
 
-/// Start of the frame in the main world.
+/// What the main world has measured so far. A frame is only whole once the
+/// next one begins: the hand-over to the render world and the wait for it
+/// happen after `Last`, and a frame that reads to its own `Last` would call a
+/// 50 ms wait for the screen a 3 ms frame.
 #[derive(Resource)]
 struct MainMark {
+    /// When the frame now being measured began, at `First`.
     frame_start: Instant,
+    /// Start of the schedules of the frame being built.
     schedules_start: Instant,
-    main_ms: f32,
-    extract_ms: f32,
+    /// End of `Last` of the frame being built.
+    last_end: Instant,
+    cpu_start: Option<f64>,
+    /// When the instrument started, for `Frame::at`.
     started: Instant,
+    /// The frame being built, complete but for its length.
+    pending: Option<Frame>,
+}
+
+/// Processor time this very thread has had, seconds. `None` where the platform
+/// will not say, and then the instrument reports "not measured" rather than
+/// guessing that a quiet frame was held up.
+pub fn thread_cpu_secs() -> Option<f64> {
+    #[cfg(unix)]
+    {
+        let time = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Some(time.tv_sec as f64 + time.tv_nsec as f64 / 1e9)
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
 }
 
 /// How late a one-millisecond sleep has woken lately, microseconds. Written by
@@ -224,6 +254,7 @@ struct RenderTimes {
     prepare_us: AtomicU64,
     render_us: AtomicU64,
     present_us: AtomicU64,
+    cpu_us: AtomicU64,
     /// 1 once the render thread has written at least one reading.
     any: AtomicU64,
 }
@@ -234,6 +265,7 @@ struct RenderMark {
     start: Instant,
     queue_done: Instant,
     render_done: Instant,
+    cpu_start: Option<f64>,
 }
 
 /// Adds the instrument to both worlds.
@@ -244,18 +276,25 @@ pub(super) fn build(app: &mut App) {
     }
     app.insert_resource(frames);
     let now = Instant::now();
-    app.insert_resource(MainMark { frame_start: now, schedules_start: now, main_ms: 0.0, extract_ms: 0.0, started: now });
+    app.insert_resource(MainMark {
+        frame_start: now,
+        schedules_start: now,
+        last_end: now,
+        cpu_start: thread_cpu_secs(),
+        started: now,
+        pending: None,
+    });
     app.insert_resource(Heartbeat::start());
     let shared = FromRender::default();
     app.insert_resource(shared.clone());
     app.add_systems(First, main_begin);
-    app.add_systems(Last, (main_end, keys, report_on_exit));
+    app.add_systems(Last, (main_end, keys, report_on_exit, watch_the_monitor));
 
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
     render_app.insert_resource(shared);
-    render_app.insert_resource(RenderMark { start: now, queue_done: now, render_done: now });
+    render_app.insert_resource(RenderMark { start: now, queue_done: now, render_done: now, cpu_start: None });
     render_app.add_systems(
         Render,
         (
@@ -265,6 +304,23 @@ pub(super) fn build(app: &mut App) {
             render_end.after(RenderSystems::PostCleanup),
         ),
     );
+}
+
+/// Takes the display's step from the monitor itself while there is one. With
+/// no window the step stays guessed from the frames, and every verdict says
+/// which of the two it used.
+fn watch_the_monitor(
+    monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
+    mut frames: ResMut<DebugFrames>,
+    mut asked: Local<bool>,
+) {
+    if *asked {
+        return;
+    }
+    let Some(monitor) = monitors.iter().next() else { return };
+    *asked = true;
+    let hz = monitor.refresh_rate_millihertz.map(|mhz| f64::from(mhz) / 1000.0).filter(|hz| *hz > 1.0);
+    frames.set_display_hz(hz.map(|hz| hz as f32));
 }
 
 /// The two keys of the instrument: stop on what is on the screen, and write
@@ -309,10 +365,20 @@ fn report_on_exit(mut leaving: MessageReader<AppExit>, frames: Res<DebugFrames>,
     report_now(&frames);
 }
 
-fn main_begin(mut mark: ResMut<MainMark>) {
+/// Closes the frame before this one -- only now is its length known -- and
+/// opens the next.
+fn main_begin(mut mark: ResMut<MainMark>, mut frames: ResMut<DebugFrames>) {
     let now = Instant::now();
+    if let Some(mut frame) = mark.pending.take() {
+        frame.total = now.duration_since(mark.frame_start).as_secs_f32() * 1000.0;
+        // Передача в мир рисования и ожидание его идут после `Last` и до сюда:
+        // на них и уходит время долгого кадра, которого никто не видел
+        frame.stages.handover = now.duration_since(mark.last_end).as_secs_f32() * 1000.0;
+        frames.ring.push(frame);
+    }
     mark.frame_start = now;
     mark.schedules_start = now;
+    mark.cpu_start = thread_cpu_secs();
 }
 
 fn main_end(
@@ -323,9 +389,13 @@ fn main_end(
     count: Res<bevy::diagnostic::FrameCount>,
 ) {
     let now = Instant::now();
-    let total = now.duration_since(mark.frame_start).as_secs_f32() * 1000.0;
-    mark.main_ms = now.duration_since(mark.schedules_start).as_secs_f32() * 1000.0;
+    let main_ms = now.duration_since(mark.schedules_start).as_secs_f32() * 1000.0;
+    mark.last_end = now;
     let late = beat.take_late_ms();
+    let main_cpu = match (mark.cpu_start, thread_cpu_secs()) {
+        (Some(was), Some(is)) => Some(((is - was) * 1000.0) as f32),
+        _ => None,
+    };
     if !frames.recording {
         frames.marks.clear();
         frames.events.clear();
@@ -334,28 +404,34 @@ fn main_end(
     let render = &from_render.0;
     let measured = render.any.load(Ordering::Relaxed) == 1;
     let us = |value: &AtomicU64| value.load(Ordering::Relaxed) as f32 / 1000.0;
+    // Длина кадра станет известна только в начале следующего: дописывается там
     let frame = Frame {
         index: u64::from(count.0),
         at: now.duration_since(mark.started).as_secs_f64(),
-        total,
+        total: 0.0,
         stages: Stages {
-            main: mark.main_ms,
-            extract: mark.extract_ms,
+            main: main_ms,
+            handover: 0.0,
             prepare: if measured { us(&render.prepare_us) } else { 0.0 },
             render: if measured { us(&render.render_us) } else { 0.0 },
             present: if measured { us(&render.present_us) } else { 0.0 },
             gpu: 0.0,
         },
-        outside: Outside { scheduler_late: Some(late) },
+        outside: Outside {
+            scheduler_late: Some(late),
+            main_cpu,
+            render_cpu: (measured && render.cpu_us.load(Ordering::Relaxed) > 0).then(|| us(&render.cpu_us)),
+        },
         marks: std::mem::take(&mut frames.marks),
         events: std::mem::take(&mut frames.events),
         outside_load: None,
     };
-    frames.ring.push(frame);
+    mark.pending = Some(frame);
 }
 
 fn render_begin(mut mark: ResMut<RenderMark>) {
     mark.start = Instant::now();
+    mark.cpu_start = thread_cpu_secs();
 }
 
 fn render_queued(mut mark: ResMut<RenderMark>) {
@@ -372,6 +448,11 @@ fn render_end(mark: Res<RenderMark>, out: Res<FromRender>) {
     out.0.prepare_us.store(us(mark.start, mark.queue_done), Ordering::Relaxed);
     out.0.render_us.store(us(mark.queue_done, mark.render_done), Ordering::Relaxed);
     out.0.present_us.store(us(mark.render_done, now), Ordering::Relaxed);
+    let cpu = match (mark.cpu_start, thread_cpu_secs()) {
+        (Some(was), Some(is)) => ((is - was) * 1_000_000.0) as u64,
+        _ => 0,
+    };
+    out.0.cpu_us.store(cpu, Ordering::Relaxed);
     out.0.any.store(1, Ordering::Relaxed);
 }
 
@@ -430,6 +511,96 @@ mod tests {
         assert!(late > 0.0, "the heartbeat read nothing at all while every core was busy");
     }
 
+    /// Drives a real `App` with the instrument in it, so the measuring is
+    /// tested and not only the judging. Planted data in the core proves the
+    /// verdict; this proves the numbers that reach it.
+    fn driven(stall: std::time::Duration, where_to: Stall) -> Vec<Frame> {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        build(&mut app);
+        app.insert_resource(Plant { stall, where_to });
+        app.add_systems(Update, plant_in_update);
+        // После `main_end`: это время уходит в передачу, как у настоящей игры
+        // уходит ожидание мира рисования
+        app.add_systems(Last, plant_after_last.after(main_end));
+        for _ in 0..12 {
+            app.update();
+        }
+        let frames = app.world().resource::<DebugFrames>();
+        frames.frames().frames().iter().cloned().collect()
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Stall {
+        InUpdate,
+        AfterLast,
+    }
+
+    #[derive(Resource)]
+    struct Plant {
+        stall: std::time::Duration,
+        where_to: Stall,
+    }
+
+    fn plant_in_update(plant: Res<Plant>, count: Res<bevy::diagnostic::FrameCount>) {
+        if plant.where_to == Stall::InUpdate && count.0 == 6 {
+            std::thread::sleep(plant.stall);
+        }
+    }
+
+    fn plant_after_last(plant: Res<Plant>, count: Res<bevy::diagnostic::FrameCount>) {
+        if plant.where_to == Stall::AfterLast && count.0 == 6 {
+            std::thread::sleep(plant.stall);
+        }
+    }
+
+    /// A frame held up inside the main world must come back that long, and the
+    /// holding must be charged to `main`.
+    #[test]
+    fn a_stall_in_the_main_world_is_measured_and_named() {
+        let stall = std::time::Duration::from_millis(40);
+        let frames = driven(stall, Stall::InUpdate);
+        let worst = frames.iter().max_by(|a, b| a.total.total_cmp(&b.total)).expect("frames were recorded");
+        assert!(worst.total > 38.0, "the frame came back {} ms, the stall was 40", worst.total);
+        assert!(worst.stages.main > 38.0, "main says {} ms", worst.stages.main);
+        assert!(worst.stages.handover < 10.0, "the hand-over must not be blamed: {}", worst.stages.handover);
+    }
+
+    /// The one the old code could not see: time spent after `Last`, where the
+    /// hand-over to the render world and the wait for the screen live. A frame
+    /// measured to its own `Last` would call this a 0.1 ms frame.
+    #[test]
+    fn a_stall_after_last_lands_in_the_frame_and_in_the_handover() {
+        let stall = std::time::Duration::from_millis(40);
+        let frames = driven(stall, Stall::AfterLast);
+        let worst = frames.iter().max_by(|a, b| a.total.total_cmp(&b.total)).expect("frames were recorded");
+        assert!(worst.total > 38.0, "the frame came back {} ms, the stall was 40", worst.total);
+        assert!(worst.stages.handover > 38.0, "the hand-over says {} ms", worst.stages.handover);
+        assert!(worst.stages.main < 10.0, "the main world must not be blamed: {}", worst.stages.main);
+    }
+
+    /// Frames must tile the run: add them up and you get the time that passed,
+    /// or the instrument is losing some of it somewhere.
+    #[test]
+    fn the_frames_add_up_to_the_time_that_passed() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        build(&mut app);
+        app.insert_resource(Plant { stall: std::time::Duration::from_millis(3), where_to: Stall::InUpdate });
+        app.add_systems(Update, |plant: Res<Plant>| std::thread::sleep(plant.stall));
+        let wall = Instant::now();
+        for _ in 0..24 {
+            app.update();
+        }
+        let whole = wall.elapsed().as_secs_f32() * 1000.0;
+        let frames = app.world().resource::<DebugFrames>();
+        let summed: f32 = frames.frames().frames().iter().map(|f| f.total).sum();
+        // Первый и последний кадры кольца неполны: один начался до замера,
+        // другой не закрыт. Поэтому сходимость, а не равенство.
+        assert!(summed > whole * 0.8, "frames add up to {summed} ms of {whole} ms: time is being lost");
+        assert!(summed <= whole + 1.0, "frames add up to {summed} ms, more than the {whole} ms that passed");
+    }
+
     #[test]
     fn a_report_writes_three_files() {
         let folder = std::env::temp_dir().join(format!("bdu-frames-{}", std::process::id()));
@@ -448,3 +619,4 @@ mod tests {
         std::fs::remove_dir_all(&folder).ok();
     }
 }
+
